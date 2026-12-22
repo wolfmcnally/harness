@@ -1,0 +1,13 @@
+session/list
+sessionCapabilities.list
+cursor
+sessions
+sessionId
+cwd
+title
+updatedAt
+nextCursor
+
+available_commands_update
+availableCommands
+name

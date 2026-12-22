@@ -1,0 +1,1 @@
+The desktop app downloads and updates that copy, so it can differ from the `claude` command in your terminal

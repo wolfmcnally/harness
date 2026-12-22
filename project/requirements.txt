@@ -1,0 +1,6 @@
+# Pure-Python wheels qualified for Python 3.11+; install with --require-hashes.
+pexpect==4.9.0 --hash=sha256:7236d1e080e4936be2dc3e326cec0af72acf9212a7e1d060210e70a47e253523
+ptyprocess==0.7.0 --hash=sha256:4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35
+pyte==0.8.2 --hash=sha256:85db42a35798a5aafa96ac4d8da78b090b2c933248819157fc0e6f78876a0135
+wcwidth==0.2.13 --hash=sha256:3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859
+coolname==5.0.0 --hash=sha256:b86eea9670aa0620965167d1bfadfe654fabec839a5b51e8da611c4a64f86192

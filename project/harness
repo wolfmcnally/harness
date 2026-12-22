@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""One CLI for local Claude Code, Codex and managed Antigravity sessions.
+
+    harness new <claude|codex|agy> --model MODEL --effort EFFORT [--execution-mode auto] [--cwd PATH] [--project PREFIX] [--name NAME] [--receipt PATH] [--json] PROMPT
+    harness steer [claude|codex|agy] SESSION_UUID PROMPT
+    harness rename [claude|codex] SESSION_UUID NAME
+    harness stop [claude|codex|agy] SESSION_UUID
+    harness cancel agy SESSION_UUID
+    harness log [claude|codex|agy] [--n LINES] SESSION_UUID
+    harness snapshot [claude|codex] [--timeout SECONDS] SESSION_UUID
+    harness context [claude|codex|agy] SESSION_UUID
+    harness settings [claude|codex|agy] SESSION_UUID [--model MODEL] [--effort EFFORT] [--execution-mode auto]
+    harness compact [claude|codex|agy] SESSION_UUID
+    harness compact-status [claude|codex|agy] SESSION_UUID <native receipt options>
+    harness attach [claude|codex] SESSION_UUID [--endpoint unix:///PATH]
+    harness inventory|sessions|capabilities [claude|codex|agy]
+    harness release-check [claude|codex|agy] [--component cli|daemon|desktop]
+    harness quiescence [claude|codex|agy] SESSION_UUID... [--endpoint unix:///PATH]
+    harness maintenance-plan [claude|codex|agy] [--session SESSION_UUID] [--component cli|daemon|desktop] [--endpoint unix:///PATH]
+    harness update claude|codex [--component cli|daemon | --all] [--dry-run] [--timeout SECONDS] [--max-bytes N]
+    harness rpc                      (one bounded harness.v1 JSON request)
+                                    (codex snapshot also: [--cols N] [--rows N])
+
+"snapshot" prints diagnostic terminal evidence for a running session, without
+sending it input, through the same route as the harness.v1 snapshot operation:
+Claude's read-only native terminal log (recent output, not an exact frame), or a
+temporary Codex viewer of a loaded thread (--cols/--rows choose its size, 132x40).
+It never restarts a stopped Claude session or unarchives a Codex one, and Harness
+never interprets what it shows. A Codex screen that never goes quiet is captured
+at the deadline and reported on stderr as a partial frame. Screen capture requires
+pyte and wcwidth (see project/requirements.txt).
+"new" requires --model and --effort for every provider; no provider default is used.
+"--execution-mode auto" is agy-only, session-local, and requires native readback.
+New agy workers default to verified Auto; existing sessions retain their mode.
+Remaining approvals are observable, never granted.
+Terminal readiness is process liveness and native input mode, never screen content.
+
+Arguments may be interspersed with options. Quote a multiline PROMPT in the shell:
+newlines are kept inside a single message (not treated as separate commands).
+
+Session transport uses vendor CLIs; it never opens their supervisor sockets.
+Harness-owned automation viewers use temporary pseudoterminals; interactive attach
+execs the native client on the caller terminal. In Codex,
+"stop" means reversible ARCHIVE. Every command that needs an active session (attach,
+steer, rename, compact and the other active controls) revives an existing stopped,
+saved-only or archived session first through the same path as harness.v1; "log" never
+revives, and "snapshot" requires a running session.
+Codex worker creation and structured delivery can start the existing default
+managed app-server daemon when it is down. Existing-session commands accept
+--endpoint unix:///PATH, which restricts ownership to Codex. Controls accept
+--timeout SECONDS (default 25).
+Inventory/sessions accept --timeout SECONDS --limit N --max-bytes N.
+Maintenance commands accept --timeout SECONDS --max-bytes N. Release evidence is
+published upstream metadata, not native channel readiness or running-version proof.
+Quiescence samples only explicit targets sequentially; it is not a maintenance barrier.
+Update requires caller-owned maintenance custody. Default: CLI only. --all selects
+independently updatable components (Claude: CLI; Codex: CLI+daemon).
+Update timeout: 0.1..1800 seconds (default 600); max-bytes: 8192..262144.
+Desktop-app updates are unsupported. Dry run never invokes an updater.
+CLI carries prior-source installed-target evidence by source-equivalence only;
+daemon live restoration remains unqualified.
+Compact-status accepts Codex --turn-id/--item-id or Claude/agy --boundary-id.
+Automatic ownership refuses incomplete provider coverage; use an explicit provider to filter.
+Interactive attach inherits the user terminal size and releases its setup lock at exec.
+"steer" and "rename" report mechanical transport completion separately from
+optional native record/name observation. Codex uses typed native RPC for both;
+Claude uses one terminal paste and detach. Neither proves completed model work.
+
+Antigravity uses one owned finite ACP frontend per Harness-created session.
+Steering writes one native prompt; cancel is distinct. Diagnostics do not wake it.
+Independent native records may confirm input; ACP acknowledgments alone cannot.
+Settings updates and advertised compaction require positive native idle. Compaction
+requires the running owned frontend and never revives it. Foreign session adoption,
+terminal attach/snapshot and rename remain unavailable. Release evidence is unknown;
+maintenance plans never execute upgrades. These are qualification limits, not full
+peer-workflow acceptance.
+Creation adds only its exact canonical directory to trustedWorkspaces before startup;
+native tool permissions are never approved. See API.md for qualification limits.
+
+Environment: HARNESS_CLAUDE_BIN, HARNESS_CODEX_BIN, HARNESS_AGY_BIN,
+CLAUDE_CONFIG_DIR, CODEX_HOME, HARNESS_AGY_HOME (default ~/.gemini).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if sys.path[:1] != [_LIB_DIR]:
+    sys.path.insert(0, _LIB_DIR)
+
+from harness_library import (
+    HarnessError,
+    act_on_session,
+    create_worker,
+    execute,
+    resolve_scope,
+)
+
+MAX_RPC_INPUT = 1024 * 1024
+
+
+def parse_cli(args: list[str]):
+    actions = {
+        "new",
+        "attach",
+        "steer",
+        "rename",
+        "stop",
+        "cancel",
+        "log",
+        "snapshot",
+        "context",
+        "settings",
+        "compact",
+        "compact-status",
+        "inventory",
+        "sessions",
+        "capabilities",
+        "release-check",
+        "quiescence",
+        "maintenance-plan",
+        "update",
+    }
+    if not args or args[0] not in actions:
+        raise HarnessError(__doc__.split("Environment:")[0].strip())
+    action, tail = args[0], args[1:]
+    vendor = tail.pop(0) if tail and tail[0] in ("claude", "codex", "agy") else None
+    p = argparse.ArgumentParser(
+        prog=f"harness {action}" + (f" {vendor}" if vendor else ""), allow_abbrev=False
+    )
+    if action == "new":
+        if vendor is None:
+            raise HarnessError("new requires claude, codex or agy immediately after the subcommand")
+        p.add_argument("prompt")
+        p.add_argument("--name")
+        p.add_argument("--project")
+        p.add_argument("--receipt", metavar="PATH")
+        p.add_argument("--json", action="store_true")
+        # Explicit settings for every provider: a provider default may change underneath us.
+        p.add_argument("--model", required=True)
+        p.add_argument("--effort", required=True)
+        p.add_argument("--execution-mode", choices=["auto"])
+        p.add_argument("--cwd", metavar="PATH")
+    elif action == "update":
+        if vendor is None:
+            raise HarnessError("update requires claude or codex immediately after the subcommand")
+        selection = p.add_mutually_exclusive_group()
+        selection.add_argument("--component", action="append", choices=("cli", "daemon"))
+        selection.add_argument("--all", action="store_true")
+        p.add_argument("--dry-run", action="store_true")
+        p.add_argument("--timeout", type=float, default=600.0)
+        p.add_argument("--max-bytes", type=int, default=32768)
+    elif action in {"release-check", "quiescence", "maintenance-plan"}:
+        p.add_argument("--timeout", type=float, default=25.0)
+        p.add_argument("--max-bytes", type=int, default=32768)
+        if action != "quiescence":
+            p.add_argument("--component", action="append", choices=("cli", "daemon", "desktop"))
+        if action == "quiescence":
+            p.add_argument("session_ids", nargs="+")
+        elif action == "maintenance-plan":
+            p.add_argument("--session", action="append", default=[])
+        if action != "release-check":
+            p.add_argument("--endpoint")
+    elif action in {"inventory", "sessions", "capabilities"}:
+        if action != "capabilities":
+            p.add_argument("--timeout", type=float, default=25.0)
+            p.add_argument("--limit", type=int, default=100)
+            p.add_argument("--max-bytes", type=int, default=32768)
+    else:
+        p.add_argument("session_id")
+        p.add_argument("--endpoint")
+        if action == "steer":
+            p.add_argument("prompt")
+        elif action == "rename":
+            p.add_argument("name")
+        elif action == "log":
+            p.add_argument("--n", type=int, default=10, metavar="LINES")
+        elif action == "snapshot":
+            p.add_argument("--timeout", type=float, default=10.0, metavar="SECONDS")
+            p.add_argument("--cols", type=int)
+            p.add_argument("--rows", type=int)
+        elif action in {"context", "settings", "compact", "compact-status"}:
+            p.add_argument("--timeout", type=float, default=25.0)
+            if action == "settings":
+                p.add_argument("--model")
+                p.add_argument("--effort")
+                p.add_argument("--execution-mode", choices=["auto"])
+            if action == "compact-status":
+                p.add_argument("--turn-id")
+                p.add_argument("--item-id")
+                p.add_argument("--boundary-id")
+    parsed = p.parse_intermixed_args(tail)
+    if vendor in {"claude", "agy"} and getattr(parsed, "endpoint", None) is not None:
+        raise HarnessError("--endpoint restricts the target to codex")
+    return vendor, action, parsed
+
+
+def _run_rpc() -> int:
+    try:
+        raw = sys.stdin.buffer.read(MAX_RPC_INPUT + 1)
+        if len(raw) > MAX_RPC_INPUT:
+            raise ValueError("input-limit")
+        request = json.loads(raw)
+        if not isinstance(request, dict):
+            raise ValueError("request-mapping")
+    except Exception:
+        result = execute({})
+    else:
+        result = execute(request)
+    sys.stdout.buffer.write(
+        json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    )
+    return 2 if result["status"] == "invalid" else 0
+
+
+def _cli_new(vendor: str, args) -> int:
+    outcome = create_worker(
+        vendor,
+        args.prompt,
+        model=args.model,
+        effort=args.effort,
+        cwd=args.cwd,
+        name=args.name,
+        project=args.project,
+        receipt_path=args.receipt,
+        execution_mode=args.execution_mode,
+    )
+    if args.json:
+        print(json.dumps(outcome, ensure_ascii=False))
+    elif outcome["status"] == "ok":
+        print(outcome["session_id"])
+    else:
+        if outcome["session_id"] is not None:
+            print("harness: created session " + outcome["session_id"], file=sys.stderr)
+        print(
+            "harness: " + outcome["reason"] + "; receipt: " + outcome["receipt"],
+            file=sys.stderr,
+        )
+    return 0 if outcome["status"] == "ok" else 1
+
+
+def _cli_update(vendor: str, args) -> int:
+    components = (
+        (["cli"] if vendor == "claude" else ["cli", "daemon"])
+        if args.all
+        else args.component or ["cli"]
+    )
+    request = {
+        "protocol": "harness.v1",
+        "operation": "update",
+        "target": {"vendor": vendor},
+        "components": components,
+        "dry_run": args.dry_run,
+        "timeout_seconds": args.timeout,
+        "max_bytes": args.max_bytes,
+    }
+    result = execute(request)
+    print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    return 0 if result["status"] == "ok" else 1
+
+
+def _cli_maintenance(vendor: str | None, action: str, args) -> int:
+    operation = action.replace("-", "_")
+    request = {
+        "protocol": "harness.v1",
+        "operation": operation,
+        "timeout_seconds": args.timeout,
+        "max_bytes": args.max_bytes,
+    }
+    if vendor and action != "quiescence":
+        request["target"] = {"vendor": vendor}
+    if action != "quiescence" and args.component is not None:
+        request["components"] = args.component
+    ids = (
+        args.session_ids
+        if action == "quiescence"
+        else args.session
+        if action == "maintenance-plan"
+        else []
+    )
+    if action == "quiescence" or ids:
+        resolved = resolve_scope(
+            operation,
+            provider=vendor,
+            session_ids=ids,
+            endpoint=args.endpoint,
+            components=args.component if action != "quiescence" else None,
+            timeout_seconds=args.timeout,
+            max_bytes=args.max_bytes,
+        )
+        request["scope"] = {"targets": resolved["targets"]}
+        request["timeout_seconds"] = resolved["timeout_seconds"]
+    elif getattr(args, "endpoint", None) is not None:
+        raise HarnessError("--endpoint requires a session scope")
+    outcome = execute(request)
+    print(json.dumps(outcome, ensure_ascii=False))
+    return 0 if outcome["status"] == "ok" else 1
+
+
+def _cli_listing(vendor: str | None, action: str, args) -> int:
+    if action == "sessions":
+        outcome = resolve_scope(
+            "sessions",
+            provider=vendor,
+            limit=args.limit,
+            timeout_seconds=args.timeout,
+            max_bytes=args.max_bytes,
+        )
+        print(json.dumps(outcome, ensure_ascii=False))
+        return 0 if all(row["status"] == "ok" for row in outcome["providers"]) else 1
+    request = {"protocol": "harness.v1", "operation": action}
+    if vendor:
+        request["target"] = {"vendor": vendor}
+    if action != "capabilities":
+        request.update(timeout_seconds=args.timeout, limit=args.limit, max_bytes=args.max_bytes)
+    outcome = execute(request)
+    if action == "capabilities" and vendor and outcome["status"] == "ok":
+        for key, value in outcome["data"].items():
+            if isinstance(value, dict) and set(value) & {"claude", "codex", "agy"}:
+                outcome["data"][key] = {
+                    name: item for name, item in value.items() if name == vendor
+                }
+    print(json.dumps(outcome, ensure_ascii=False))
+    return 0 if outcome["status"] == "ok" else 1
+
+
+def _cli_existing(vendor: str | None, action: str, args) -> int:
+    outcome = act_on_session(
+        action,
+        args.session_id,
+        provider=vendor,
+        endpoint=args.endpoint,
+        prompt=getattr(args, "prompt", None),
+        name=getattr(args, "name", None),
+        lines=getattr(args, "n", None),
+        timeout_seconds=getattr(args, "timeout", None),
+        cols=getattr(args, "cols", None),
+        rows=getattr(args, "rows", None),
+        model=getattr(args, "model", None),
+        effort=getattr(args, "effort", None),
+        execution_mode=getattr(args, "execution_mode", None),
+        turn_id=getattr(args, "turn_id", None),
+        item_id=getattr(args, "item_id", None),
+        boundary_id=getattr(args, "boundary_id", None),
+    )
+    if action == "attach":
+        return 0
+    if action == "log":
+        print(outcome["text"])
+        if outcome.get("partial") or outcome.get("truncated"):
+            print(
+                "harness: bounded native transcript tail; earlier or incomplete records omitted",
+                file=sys.stderr,
+            )
+        return 0
+    if action == "snapshot":
+        print(outcome["text"])
+        if outcome.get("truncated"):
+            print("harness: only the newest text fit the response bound", file=sys.stderr)
+        if outcome["vendor"] == "claude":
+            print("harness: recent native terminal log, not an exact screen frame", file=sys.stderr)
+        elif outcome.get("partial"):
+            print(
+                "harness: the screen was still changing at the deadline; this is a partial frame",
+                file=sys.stderr,
+            )
+        return 0
+    if "result" in outcome:
+        envelope = outcome["result"]
+        print(json.dumps(envelope, ensure_ascii=False))
+        if (
+            action in {"compact", "compact-status"}
+            and outcome["vendor"] != "agy"
+            and envelope["data"].get("compaction", {}).get("terminal") != "completed"
+        ):
+            return 1
+        return 0 if envelope["status"] == "ok" else 1
+    print(outcome["session_id"])
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        raw_args = list(sys.argv[1:] if argv is None else argv)
+        if raw_args and raw_args[0] == "rpc":
+            if raw_args != ["rpc"]:
+                raise HarnessError(
+                    "rpc takes only one bounded JSON request on stdin; no CLI arguments"
+                )
+            return _run_rpc()
+        if raw_args in (["--help"], ["-h"]):
+            print(__doc__)
+            return 0
+        vendor, action, args = parse_cli(raw_args)
+        if action == "new":
+            return _cli_new(vendor, args)
+        if action == "update":
+            return _cli_update(vendor, args)
+        if action in {"release-check", "quiescence", "maintenance-plan"}:
+            return _cli_maintenance(vendor, action, args)
+        if action in {"inventory", "sessions", "capabilities"}:
+            return _cli_listing(vendor, action, args)
+        return _cli_existing(vendor, action, args)
+    except HarnessError as exc:
+        print(f"harness: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, TimeoutError) as exc:
+        print(f"harness: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

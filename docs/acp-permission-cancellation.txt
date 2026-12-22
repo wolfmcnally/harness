@@ -1,0 +1,11 @@
+session/request_permission
+toolCallId
+allow_once
+reject_once
+cancelled
+session/cancel
+If the current prompt turn gets cancelled, the Client MUST respond with the "cancelled" outcome:
+
+Omission and null are equivalent for rawInput and rawOutput.
+On a tool call update, both leave the previously reported value unchanged.
+All fields except toolCallId are optional in updates.

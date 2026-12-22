@@ -1,0 +1,62 @@
+Source-Available License
+
+Copyright (c) 2026 Wolf McNally. All rights reserved.
+
+This license applies only to the first-party product source code,
+documentation, and assets in this repository ("Software": Folded and/or
+Harness). Starter-derived tooling and support files listed in
+THIRD_PARTY_NOTICES.md, together with third-party dependencies, vendored
+assets, and reference excerpts, remain under their own licenses and notices
+(including the MIT License for retained Agentic Coding Starter components)
+and are outside these product-only terms.
+
+1. Permitted Internal Use and Modification
+   - 1 to 9 Authorized Users: free for internal commercial or non-commercial
+     use, copying, and modification.
+   - 10 to 100 Authorized Users: requires an annual commercial license at
+     USD $500 per year. Folded includes Harness with no second fee.
+   - 101 or more Authorized Users: contact wolf@lockedlab.com for commercial
+     terms before using the Software.
+
+2. Counting Authorized Users
+   "Authorized Users" is the greatest number of distinct people authorized at
+   one time to operate or administer the Software for the same organization's
+   rollout (not concurrent logins).
+   - Each person is counted once across both Folded and Harness for that
+     organization's rollout.
+   - Contractors with operating access are counted.
+   - Bots or automated agents are not counted separately, and people who
+     merely receive outputs without operating access are not counted.
+   - Example: a 6-person authorized rollout inside a 200-person company
+     qualifies for the free 1-9 tier.
+
+3. Redistribution and Hosted Services
+   Except as expressly permitted below or in a separate written agreement with
+   the licensor, you may not redistribute, sublicense, sell, lease, or offer
+   the Software (or modified versions of it) to third parties as a standalone
+   product, package, or hosted/managed service. Internal distribution strictly
+   among Authorized Users within your licensed rollout is permitted.
+
+4. Platform Permissions
+   Nothing in this license purports to restrict or override rights granted
+   through GitHub's Terms of Service, including public viewing, cloning, and
+   creating public forks on GitHub. Forking on GitHub does not expand the use
+   or redistribution rights granted in Sections 1-3.
+
+5. Self-Reporting and Commercial Licensing Contact
+   Commercial tiers operate on the honor system via self-reporting and manual
+   invoicing; the Software includes no license server, usage telemetry, or
+   license data collection. To arrange a 10-100 seat annual license or request
+   101+ terms, contact: wolf@lockedlab.com
+
+6. Termination
+   Your rights under this license terminate automatically if you materially
+   breach its terms and fail to cure the breach within 30 days of notice.
+
+7. No Warranty; Limitation of Liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
+   THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+   OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR
+   THE USE OR OTHER DEALINGS IN THE SOFTWARE.

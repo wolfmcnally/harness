@@ -1,0 +1,5 @@
+session/set_config_option
+configOptions
+currentValue
+complete list of all configuration options and their current values
+This notification also contains the complete configuration state.

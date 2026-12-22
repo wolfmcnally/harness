@@ -1,0 +1,3 @@
+claude update
+
+the native installer manages the launcher at `~/.local/bin/claude` as a symlink into `~/.local/share/claude/versions/`.

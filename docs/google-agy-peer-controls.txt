@@ -1,0 +1,8 @@
+/rename <name>
+Rename the current session thread.
+
+/context
+Open the context usage visualization panel.
+
+--log-file
+Override the CLI log file path.

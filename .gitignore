@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+
+# Repository-owned toolchain and durable private qualification
+project/.venv/
+.kickoff/
+.pytest_cache/
+.ruff_cache/
+.collaboration-views/

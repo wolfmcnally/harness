@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Derived from agentic-coding-starter — Copyright (c) 2026 Wolf McNally
+# Licensed under the MIT License; see lib/agentic_starter/LICENSE and THIRD_PARTY_NOTICES.md.
+# Shared Python runtime selection, dependency-chain probe, and sync exclusion
+# of the runtime-state directory.
+#
+# Source this file after defining repo_root and project_root, then call
+# python_toolchain_init with the entry point's diagnostic prefix.
+
+# Dropbox uploads everything beneath a synced folder unless the item itself
+# carries an ignore attribute; .gitignore has no effect on it. Every wrapper
+# run marks the runtime-state directory, so it stays excluded wherever the
+# checkout lives now or is moved later. The classic Dropbox folder reads the
+# first attribute and Dropbox on File Provider reads the second.
+python_toolchain_exclude_runtime_state_from_sync() {
+  [[ "$OSTYPE" == darwin* ]] || return 0
+
+  local attribute
+  local runtime_state="$repo_root/.kickoff"
+  if ! mkdir -p "$runtime_state"; then
+    echo "$python_toolchain_prefix ERROR could not create runtime-state directory: .kickoff" >&2
+    return 1
+  fi
+  for attribute in com.dropbox.ignored 'com.apple.fileprovider.ignore#P'; do
+    if ! /usr/bin/xattr -w "$attribute" 1 "$runtime_state"; then
+      echo \
+        "$python_toolchain_prefix ERROR could not exclude .kickoff from file syncing: $attribute" \
+        >&2
+      return 1
+    fi
+  done
+}
+
+python_toolchain_init() {
+  python_toolchain_prefix="$1"
+
+  # These wrappers own project selection. A caller's standalone script venv
+  # is not an override and must not leak into either the probe or execution.
+  unset VIRTUAL_ENV
+
+  if ! command -v uv >/dev/null 2>&1; then
+    echo "$python_toolchain_prefix ERROR missing prerequisite: uv" >&2
+    return 1
+  fi
+
+  local required_path
+  for required_path in \
+    "$project_root/.python-version" \
+    "$project_root/pyproject.toml" \
+    "$project_root/uv.lock"; do
+    if [[ ! -f "$required_path" ]]; then
+      echo \
+        "$python_toolchain_prefix ERROR missing required file: ${required_path#"$repo_root/"}" \
+        >&2
+      return 1
+    fi
+  done
+
+  python_toolchain_exclude_runtime_state_from_sync || return $?
+
+  python_toolchain_uv_args=(--no-managed-python)
+  python_toolchain_runtime_description="pinned installed runtime from project/.python-version"
+
+  if [[ -n "${TOOLCHAIN_PYTHON:-}" ]]; then
+    local command_exit
+    local managed_python_root
+    local resolved_python
+    if [[ "$TOOLCHAIN_PYTHON" != /* || ! -x "$TOOLCHAIN_PYTHON" ]]; then
+      echo \
+        "$python_toolchain_prefix ERROR authoritative TOOLCHAIN_PYTHON must be an executable absolute path: $TOOLCHAIN_PYTHON" \
+        >&2
+      echo "$python_toolchain_prefix ERROR no runtime fallback was attempted" >&2
+      return 1
+    fi
+    if resolved_python=$(uv python find --no-project "$TOOLCHAIN_PYTHON"); then
+      :
+    else
+      command_exit=$?
+      echo \
+        "$python_toolchain_prefix ERROR uv could not resolve authoritative TOOLCHAIN_PYTHON: $TOOLCHAIN_PYTHON (exit $command_exit)" \
+        >&2
+      echo "$python_toolchain_prefix ERROR no runtime fallback was attempted" >&2
+      return "$command_exit"
+    fi
+    if [[ "$resolved_python" != /* || ! -x "$resolved_python" ]]; then
+      echo \
+        "$python_toolchain_prefix ERROR authoritative TOOLCHAIN_PYTHON did not resolve to an executable absolute path: $TOOLCHAIN_PYTHON" \
+        >&2
+      echo "$python_toolchain_prefix ERROR no runtime fallback was attempted" >&2
+      return 1
+    fi
+    if "$resolved_python" -c 'import sys' >/dev/null 2>&1; then
+      :
+    else
+      command_exit=$?
+      echo \
+        "$python_toolchain_prefix ERROR authoritative TOOLCHAIN_PYTHON is not a usable Python interpreter: $resolved_python (exit $command_exit)" \
+        >&2
+      echo "$python_toolchain_prefix ERROR no runtime fallback was attempted" >&2
+      return "$command_exit"
+    fi
+    if [[ "$resolved_python" == "$project_root/.venv/"* ]]; then
+      echo \
+        "$python_toolchain_prefix ERROR authoritative TOOLCHAIN_PYTHON cannot point inside project/.venv: $TOOLCHAIN_PYTHON" \
+        >&2
+      echo "$python_toolchain_prefix ERROR select a base interpreter outside the managed project environment" >&2
+      echo "$python_toolchain_prefix ERROR no runtime fallback was attempted" >&2
+      return 1
+    fi
+    if managed_python_root=$(uv python dir); then
+      :
+    else
+      command_exit=$?
+      echo \
+        "$python_toolchain_prefix ERROR uv could not identify its managed Python directory (exit $command_exit)" \
+        >&2
+      echo "$python_toolchain_prefix ERROR no runtime fallback was attempted" >&2
+      return "$command_exit"
+    fi
+    if [[ "$resolved_python" == "$managed_python_root/"* ]]; then
+      python_toolchain_uv_args=(--python "$resolved_python" --managed-python)
+    else
+      python_toolchain_uv_args=(--python "$resolved_python" --no-managed-python)
+    fi
+    python_toolchain_runtime_description="authoritative TOOLCHAIN_PYTHON=$TOOLCHAIN_PYTHON (resolved to $resolved_python)"
+  fi
+}
+
+python_toolchain_probe() {
+  local probe
+  local command_exit
+  probe="import pathlib, runpy, sys, pytest, pexpect, pyte, wcwidth, coolname, subprocess; sys.path.insert(0, str(pathlib.Path.cwd() / 'project')); import harness_library, harness_runtime, harness_api, harness_core, harness_worker, harness_storage, harness_providers, harness_controls, harness_maintenance, harness_proxy, harness_lock, harness_agy, harness_agy_acp, harness_agy_store; runpy.run_path('project/harness', run_name='harness_probe'); subprocess.run(['ruff','--version'], check=True, stdout=subprocess.DEVNULL)"
+
+  if uv run --project "$project_root" --locked \
+    "${python_toolchain_uv_args[@]}" python -c "$probe"; then
+    return 0
+  else
+    command_exit=$?
+  fi
+
+  echo \
+    "$python_toolchain_prefix ERROR dependency-chain probe failed with $python_toolchain_runtime_description (exit $command_exit)" \
+    >&2
+  if [[ -n "${TOOLCHAIN_PYTHON:-}" ]]; then
+    echo "$python_toolchain_prefix ERROR no runtime fallback was attempted" >&2
+  fi
+  return "$command_exit"
+}

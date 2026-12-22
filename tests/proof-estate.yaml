@@ -1,0 +1,1406 @@
+schema: agentic.proof_estate.v5
+baseline_report: reports/test-governance/harness-baseline.json
+audit_ledger: reports/test-governance/harness-ledger.jsonl
+witness_ledger: reports/test-governance/harness-witnesses.jsonl
+witness_failure_lines: ^E\s
+adoption:
+  mode: bounded
+  reason: First full adoption preserves all actual baseline tests. Review project
+    transport contracts first, then corresponding methodology families on concrete
+    defect/cost/overlap signals; no mandatory cull or copied donor judgment.
+hang_timeout_seconds: 1800
+mutation:
+  tool: null
+  reason: No survey tool or bulk mutation run is selected by this adoption.
+critical_risks:
+  custody:
+    state: applicable
+    direct_proof: pytest:project/tests/test_lock.py::EntryPointLockTests::test_api_lock_blocks_every_cli_attach_or_mutation
+  security:
+    state: applicable
+    direct_proof: pytest:project/tests/test_api.py::ValidationTests::test_rejects_invalid_identity_and_bounds_before_native_input
+  authority:
+    state: applicable
+    direct_proof: pytest:tests/test_kickoff_evidence.py::test_change_manifest_is_candidate_bound_and_detects_authority_drift
+  concurrency:
+    state: applicable
+    direct_proof: pytest:tests/test_execution_telemetry.py::test_concurrent_process_mutations_do_not_lose_spans
+  atomicity:
+    state: applicable
+    direct_proof: pytest:tests/test_kickoff_config.py::test_invalid_edit_is_atomic
+  corruption:
+    state: applicable
+    direct_proof: pytest:tests/test_kickoff_evidence.py::test_validate_detects_corrupt_evidence
+  recovery:
+    state: applicable
+    direct_proof: pytest:tests/test_execution_telemetry.py::test_lifecycle_idempotency_finalization_and_crash_recovery
+  public-contract:
+    state: applicable
+    direct_proof: pytest:project/tests/test_api.py::ValidationTests::test_capabilities_explicitly_negotiate_identity_and_revival_receipts
+  schema:
+    state: applicable
+    direct_proof: pytest:tests/test_test_governance.py::test_live_reset_validates
+  core-success:
+    state: applicable
+    direct_proof: pytest:tests/test_check.py::test_all_is_default_locked_ordered_and_cwd_independent
+  deploy:
+    state: applicable
+    direct_proof: pytest:tests/test_documentation.py::test_deploy_binds_clean_latest_release_and_preserves_manual_mode
+families:
+- id: harness-0
+  kind: gate
+  selectors:
+  - changed
+  source_paths: &id001
+  - bin/check
+  covers: *id001
+  contract: The receiving gate boundary changed must reject invalid actual candidate
+    state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-1
+  kind: gate
+  selectors:
+  - format
+  source_paths: &id002
+  - bin/check
+  covers: *id002
+  contract: The receiving gate boundary format must reject invalid actual candidate
+    state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-2
+  kind: gate
+  selectors:
+  - lint
+  source_paths: &id003
+  - bin/check
+  covers: *id003
+  contract: The receiving gate boundary lint must reject invalid actual candidate
+    state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-3
+  kind: gate
+  selectors:
+  - policy-candidate-partition
+  source_paths: &id004
+  - bin/check
+  covers: *id004
+  contract: The receiving gate boundary policy-candidate-partition must reject invalid
+    actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-4
+  kind: gate
+  selectors:
+  - policy-catalogs
+  source_paths: &id005
+  - bin/check
+  covers: *id005
+  contract: The receiving gate boundary policy-catalogs must reject invalid actual
+    candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-5
+  kind: gate
+  selectors:
+  - policy-config
+  source_paths: &id006
+  - bin/check
+  covers: *id006
+  contract: The receiving gate boundary policy-config must reject invalid actual candidate
+    state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-6
+  kind: gate
+  selectors:
+  - policy-docs
+  source_paths: &id007
+  - bin/check
+  covers: *id007
+  contract: The receiving gate boundary policy-docs must reject invalid actual candidate
+    state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-7
+  kind: gate
+  selectors:
+  - policy-execution-dashboards
+  source_paths: &id008
+  - bin/check
+  covers: *id008
+  contract: The receiving gate boundary policy-execution-dashboards must reject invalid
+    actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-8
+  kind: gate
+  selectors:
+  - policy-harness-parity
+  source_paths: &id009
+  - bin/check
+  covers: *id009
+  contract: The receiving gate boundary policy-harness-parity must reject invalid
+    actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-9
+  kind: gate
+  selectors:
+  - policy-hooks-installed
+  source_paths: &id010
+  - bin/check
+  covers: *id010
+  contract: The receiving gate boundary policy-hooks-installed must reject invalid
+    actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-10
+  kind: gate
+  selectors:
+  - policy-lessons
+  source_paths: &id011
+  - bin/check
+  covers: *id011
+  contract: The receiving gate boundary policy-lessons must reject invalid actual
+    candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-11
+  kind: gate
+  selectors:
+  - policy-log
+  source_paths: &id012
+  - bin/check
+  covers: *id012
+  contract: The receiving gate boundary policy-log must reject invalid actual candidate
+    state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-12
+  kind: gate
+  selectors:
+  - policy-shell-syntax
+  source_paths: &id013
+  - bin/check
+  covers: *id013
+  contract: The receiving gate boundary policy-shell-syntax must reject invalid actual
+    candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-13
+  kind: gate
+  selectors:
+  - policy-test-governance
+  source_paths: &id014
+  - bin/check
+  covers: *id014
+  contract: The receiving gate boundary policy-test-governance must reject invalid
+    actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-14
+  kind: gate
+  selectors:
+  - policy-test-time
+  source_paths: &id015
+  - bin/check
+  covers: *id015
+  contract: The receiving gate boundary policy-test-time must reject invalid actual
+    candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-15
+  kind: gate
+  selectors:
+  - policy-toolchain-callers
+  source_paths: &id016
+  - bin/check
+  covers: *id016
+  contract: The receiving gate boundary policy-toolchain-callers must reject invalid
+    actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-16
+  kind: gate
+  selectors:
+  - policy-treatise
+  source_paths: &id017
+  - bin/check
+  covers: *id017
+  contract: The receiving gate boundary policy-treatise must reject invalid actual
+    candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-17
+  kind: gate
+  selectors:
+  - test
+  source_paths: &id018
+  - bin/check
+  covers: *id018
+  contract: The receiving gate boundary test must reject invalid actual candidate
+    state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-18
+  kind: gate
+  selectors:
+  - vital
+  source_paths: &id019
+  - bin/check
+  covers: *id019
+  contract: The receiving gate boundary vital must reject invalid actual candidate
+    state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-19
+  kind: hook
+  selectors:
+  - hook:.githooks/pre-commit:./bin/check-candidate-partition --staged
+  source_paths: &id020
+  - .githooks/pre-commit
+  covers: *id020
+  contract: The receiving hook boundary hook:.githooks/pre-commit:./bin/check-candidate-partition
+    --staged must reject invalid actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-20
+  kind: hook
+  selectors:
+  - hook:.githooks/pre-commit:./bin/check-harness-parity
+  source_paths: &id021
+  - .githooks/pre-commit
+  covers: *id021
+  contract: The receiving hook boundary hook:.githooks/pre-commit:./bin/check-harness-parity
+    must reject invalid actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-21
+  kind: hook
+  selectors:
+  - hook:.githooks/pre-commit:./bin/check-toolchain-callers
+  source_paths: &id022
+  - .githooks/pre-commit
+  covers: *id022
+  contract: The receiving hook boundary hook:.githooks/pre-commit:./bin/check-toolchain-callers
+    must reject invalid actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-22
+  kind: hook
+  selectors:
+  - hook:.githooks/pre-commit:./bin/multioperator validate --root . --staged
+  source_paths: &id023
+  - .githooks/pre-commit
+  covers: *id023
+  contract: The receiving hook boundary hook:.githooks/pre-commit:./bin/multioperator
+    validate --root . --staged must reject invalid actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-23
+  kind: hook
+  selectors:
+  - hook:.githooks/pre-commit:./bin/test-governance validate
+  source_paths: &id024
+  - .githooks/pre-commit
+  covers: *id024
+  contract: The receiving hook boundary hook:.githooks/pre-commit:./bin/test-governance
+    validate must reject invalid actual candidate state.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: Synthetic checker tests use controlled fixtures, not the actual
+    current candidate.
+  tier: vital
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-24
+  kind: pytest
+  selectors:
+  - project/tests/test_api.py
+  - project/tests/test_update.py
+  source_paths: &id025
+  - project/tests/test_api.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/harness_proxy.py
+  - project/requirements.txt
+  - project/pyproject.toml
+  - project/uv.lock
+  - project/tests/test_update.py
+  covers: *id025
+  contract: Native API identity, byte bounds, one mutation attempt and evidence-only
+    reconciliation remain exact.
+  risk_class: native-contract
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-25
+  kind: pytest
+  selectors:
+  - project/tests/test_lock.py
+  source_paths: &id026
+  - project/tests/test_lock.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/harness_proxy.py
+  - project/requirements.txt
+  - project/pyproject.toml
+  - project/uv.lock
+  covers: *id026
+  contract: All CLI/API operations share one safe cross-process namespace/session
+    lock.
+  risk_class: native-contract
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  contract: CLI parsing, literal payload handling, native storage and PTY operations
+    preserve the mechanical public contract.
+  covers:
+  - project/tests/test_offline.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/harness_proxy.py
+  - project/requirements.txt
+  - project/pyproject.toml
+  - project/uv.lock
+  - project/tests/test_creation.py
+  - project/install_cli.py
+  flake_rate: 0.0
+  id: harness-26
+  kind: pytest
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  replacement_lineage: []
+  risk_class: native-contract
+  selectors:
+  - project/tests/test_offline.py
+  - project/tests/test_creation.py
+  source_paths:
+  - project/tests/test_offline.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/harness_proxy.py
+  - project/requirements.txt
+  - project/pyproject.toml
+  - project/uv.lock
+  - project/tests/test_creation.py
+  - project/install_cli.py
+  tier: changed
+- id: harness-27
+  kind: pytest
+  selectors:
+  - project/tests/test_proxy.py
+  source_paths: &id027
+  - project/tests/test_proxy.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/harness_proxy.py
+  - project/requirements.txt
+  - project/pyproject.toml
+  - project/uv.lock
+  covers: *id027
+  contract: Official byte-proxy framing, endpoint identity, bounded reads and native
+    errors remain faithful.
+  risk_class: native-contract
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-28
+  kind: pytest
+  selectors:
+  - tests/test_check.py
+  source_paths: &id028
+  - tests/test_check.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id028
+  contract: The whole gate preserves order, locked runtime, candidate immutability
+    and child failures.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-29
+  kind: pytest
+  selectors:
+  - tests/test_check_catalogs.py
+  source_paths: &id029
+  - tests/test_check_catalogs.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id029
+  contract: Active policy/brief/phase references resolve to the actual receiving authority.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-30
+  kind: pytest
+  selectors:
+  - tests/test_check_hooks_installed.py
+  source_paths: &id030
+  - tests/test_check_hooks_installed.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id030
+  contract: Uninstalled hooks are distinct from silently displaced opted-in hooks.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-31
+  kind: pytest
+  selectors:
+  - tests/test_check_plan_concreteness.py
+  source_paths: &id031
+  - tests/test_check_plan_concreteness.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id031
+  contract: Unresolved identifiers cannot reach a review dispatch.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-32
+  kind: pytest
+  selectors:
+  - tests/test_check_plan_delivery.py
+  source_paths: &id032
+  - tests/test_check_plan_delivery.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id032
+  contract: Delivery cannot silently narrow declared work or misreport an intentional
+    deletion.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-33
+  kind: pytest
+  selectors:
+  - tests/test_check_receipt.py
+  source_paths: &id033
+  - tests/test_check_receipt.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id033
+  contract: Only the exact clean candidate and actual runtime may reuse an intact
+    passing receipt.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-34
+  kind: pytest
+  selectors:
+  - tests/test_documentation.py
+  source_paths: &id034
+  - tests/test_documentation.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id034
+  contract: Curated manual inputs and approved deployment identities cannot leak private
+    records or drift.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-35
+  kind: pytest
+  selectors:
+  - tests/test_execution_dashboard.py
+  source_paths: &id035
+  - tests/test_execution_dashboard.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id035
+  contract: Reports preserve named phases, wait unions and sanitized handoff content.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-36
+  kind: pytest
+  selectors:
+  - tests/test_execution_telemetry.py
+  source_paths: &id036
+  - tests/test_execution_telemetry.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id036
+  contract: Concurrent span writes, clocks, retained bytes and owned children preserve
+    execution truth.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-37
+  kind: pytest
+  selectors:
+  - tests/test_install_hooks.py
+  source_paths: &id037
+  - tests/test_install_hooks.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id037
+  contract: An explicit installation must select the real tracked hook directory idempotently.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-38
+  kind: pytest
+  selectors:
+  - tests/test_kickoff_config.py
+  source_paths: &id038
+  - tests/test_kickoff_config.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id038
+  contract: Generated role commands, native bindings, budgets and bounded watchers
+    preserve dispatch authority.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-39
+  kind: pytest
+  selectors:
+  - tests/test_kickoff_control_plane.py
+  source_paths: &id039
+  - tests/test_kickoff_control_plane.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id039
+  contract: Only an admitted matching command manifest may reach its runner.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-40
+  kind: pytest
+  selectors:
+  - tests/test_kickoff_evidence.py
+  source_paths: &id040
+  - tests/test_kickoff_evidence.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id040
+  contract: Candidate, role, finding, history and acceptance joins cannot be fabricated
+    or silently reset.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-41
+  kind: pytest
+  selectors:
+  - tests/test_kickoff_tree_id.py
+  source_paths: &id041
+  - tests/test_kickoff_tree_id.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id041
+  contract: Real content and declarations, not cwd or partial inventories, identify
+    the candidate.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-42
+  kind: pytest
+  selectors:
+  - tests/test_lessons.py
+  source_paths: &id042
+  - tests/test_lessons.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id042
+  contract: Lesson serialization preserves existing content, archived disposition
+    and evidence attribution.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-43
+  kind: pytest
+  selectors:
+  - tests/test_log_control_plane.py
+  source_paths: &id043
+  - tests/test_log_control_plane.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id043
+  contract: Structured migration preserves the shared terminal normalization contract.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-44
+  kind: pytest
+  selectors:
+  - tests/test_mirror_parity.py
+  source_paths: &id044
+  - tests/test_mirror_parity.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id044
+  contract: Canonical skills/roles and generated mirrors remain complete, exact and
+    collision-safe.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-45
+  kind: pytest
+  selectors:
+  - tests/test_multioperator.py
+  source_paths: &id045
+  - tests/test_multioperator.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id045
+  contract: Phase and immutable record maintenance rejects false state and preserves
+    history.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-46
+  kind: pytest
+  selectors:
+  - tests/test_mutation.py
+  source_paths: &id046
+  - tests/test_mutation.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id046
+  contract: An explicitly requested survey reports actual measurement, partial work
+    and failures separately.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-47
+  kind: pytest
+  selectors:
+  - tests/test_new_name.py
+  source_paths: &id047
+  - tests/test_new_name.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id047
+  contract: Queue names cannot collide across active and archived stores.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-48
+  kind: pytest
+  selectors:
+  - tests/test_pre_commit.py
+  source_paths: &id048
+  - tests/test_pre_commit.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id048
+  contract: Staged proof or candidate invalidity cannot be masked by successful later
+    checks.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-49
+  kind: pytest
+  selectors:
+  - tests/test_research_authority.py
+  source_paths: &id049
+  - tests/test_research_authority.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id049
+  contract: Role command capabilities and research scope are enforced without assumed
+    resources.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-50
+  kind: pytest
+  selectors:
+  - tests/test_review_verdicts.py
+  source_paths: &id050
+  - tests/test_review_verdicts.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id050
+  contract: Review harvesting deduplicates findings and excludes running or explicitly
+    excluded sessions.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-51
+  kind: pytest
+  selectors:
+  - tests/test_shell_syntax.py
+  source_paths: &id051
+  - tests/test_shell_syntax.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id051
+  contract: Interpreter syntax errors are attributed and rejected before delivery.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-52
+  kind: pytest
+  selectors:
+  - tests/test_test_governance.py
+  source_paths: &id052
+  - tests/test_test_governance.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id052
+  contract: Proof ownership, selection, observed faults, parallel outcomes and retained
+    artifacts stay faithful.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-53
+  kind: pytest
+  selectors:
+  - tests/test_toolchain_callers.py
+  source_paths: &id053
+  - tests/test_toolchain_callers.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id053
+  contract: Active repository workflows use the declared interpreter rather than ambient
+    command guesses.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-54
+  kind: pytest
+  selectors:
+  - tests/test_toolchain_entrypoints.py
+  source_paths: &id054
+  - tests/test_toolchain_entrypoints.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id054
+  contract: Cwd/symlink launch, authoritative overrides and focused routing select
+    the real receiving toolchain.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- id: harness-55
+  kind: pytest
+  selectors:
+  - tests/test_treatise.py
+  source_paths: &id055
+  - tests/test_treatise.py
+  - lib/agentic_starter/**
+  - bin/**
+  - policies/**
+  - briefs/**
+  - .claude/**
+  covers: *id055
+  contract: Editorial authoring preserves unrelated text and refuses malformed or
+    unsupported freshness claims.
+  risk_class: methodology-integrity
+  oracle: The actual public tool or receiving fixture observes acceptance, refusal,
+    identity and preserved bytes at its owning boundary.
+  admission: All inherited checks remain executable while their local marginal value
+    is honestly pending; no donor retention decision is imported.
+  nearest_overlap: The live gate validates the actual tree; synthetic cases independently
+    challenge violating inputs. Existing product tests remain intact; marginal overlap
+    is pending the bounded review.
+  tier: changed
+  flake_rate: 0.0
+  replacement_lineage: []
+- admission: Provider-specific security/lifecycle failures require actual falsifying
+    fixtures; no native call in routine gates.
+  contract: Exact agy trust, ACP identity, no replay and bounded owned lifecycle.
+  covers:
+  - project/harness_agy.py
+  - project/harness_agy_acp.py
+  - project/harness_agy_store.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/tests/test_agy.py
+  flake_rate: 0.0
+  id: agy-provider
+  kind: pytest
+  nearest_overlap: Existing provider proofs use different native wire and settings
+    formats.
+  oracle: Isolated native-wire journals, public envelopes and independently seeded
+    files.
+  replacement_lineage: []
+  risk_class: native-contract
+  selectors:
+  - project/tests/test_agy.py
+  source_paths:
+  - project/harness_agy.py
+  - project/harness_agy_acp.py
+  - project/harness_agy_store.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/tests/test_agy.py
+  tier: changed

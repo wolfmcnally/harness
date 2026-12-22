@@ -1,0 +1,3 @@
+Clients must not call session/set_title unless this capability is present.
+
+agentCapabilities.sessionCapabilities.title

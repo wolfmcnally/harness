@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Derived from agentic-coding-starter — Copyright (c) 2026 Wolf McNally
+# Licensed under the MIT License; see lib/agentic_starter/LICENSE and THIRD_PARTY_NOTICES.md.
+set -euo pipefail
+entrypoint_path="${BASH_SOURCE[0]}"
+while [[ -L "$entrypoint_path" ]]; do
+  entrypoint_dir="$(cd "$(dirname "$entrypoint_path")" && pwd)"
+  entrypoint_path="$(readlink "$entrypoint_path")"
+  [[ "$entrypoint_path" == /* ]] || entrypoint_path="$entrypoint_dir/$entrypoint_path"
+done
+repo_root="$(cd "$(dirname "$entrypoint_path")/.." && pwd)"
+cd "$repo_root"
+exec "$repo_root/bin/python" "$repo_root/lib/agentic_starter/documentation.py" "$@"

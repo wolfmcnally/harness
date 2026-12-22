@@ -1,0 +1,1 @@
+After an auto-update: the supervisor restarts itself onto the new version and moves idle sessions over in the background.

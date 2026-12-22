@@ -1,0 +1,9 @@
+`pid`, `status`
+While the process is alive
+`waitingFor`
+When `status` is `waiting`
+`permission prompt`
+`input needed`
+`sandbox request`
+`worker request`
+`dialog open`

@@ -1,0 +1,1 @@
+`agents:rename`  | Ctrl+R  | Rename the selected session. Requires v2.1.288 or later

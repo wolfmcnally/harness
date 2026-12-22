@@ -1,0 +1,26 @@
+[project]
+name = "harness"
+version = "0.1.0"
+description = "Local native-session CLI and harness.v1 automation for Claude Code, OpenAI Codex, and Antigravity."
+requires-python = ">=3.11"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = ["pexpect==4.9.0", "ptyprocess==0.7.0", "pyte==0.8.2", "wcwidth==0.2.13", "coolname==5.0.0"]
+
+[dependency-groups]
+dev = ["pytest==9.0.3", "pytest-xdist==3.8.0", "ruff==0.15.13", "pyyaml==6.0.3", "cosmic-ray==8.7.0"]
+
+[tool.uv]
+required-version = ">=0.9.26"
+python-preference = "only-system"
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["F821", "F822", "F823"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

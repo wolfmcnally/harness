@@ -1,0 +1,14 @@
+Archive a saved session by id or session name
+
+Usage: codex archive [OPTIONS] <SESSION>
+
+Arguments:
+  <SESSION>
+          Session id (UUID) or session name. UUIDs take precedence if it parses
+
+Options:
+      --remote <ADDR>
+          Connect the TUI to a remote app server endpoint.
+          
+          Accepted forms: `ws://host:port`, `wss://host:port`, `unix://`, or `unix://PATH`.
+
