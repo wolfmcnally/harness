@@ -4,8 +4,6 @@ Running AI coding workers across different command-line tools normally means jug
 
 **Preview (0.1.0):** Harness 0.1.0 is the first public preview release. Features, commands, and automation schemas may change, and no guarantees are made. Feedback is welcome via [GitHub Issues](https://github.com/wolfmcnally/harness/issues).
 
-Harness is **source available** under its [product license](LICENSE). See [Licensing](#licensing) for the free, annual, and contact tiers. [Agentic Coding Starter](https://github.com/wolfmcnally/agentic-coding-starter) is a separate, MIT-licensed project; the Starter-derived files listed in [Third-Party Notices](THIRD_PARTY_NOTICES.md) remain MIT-licensed.
-
 ## Supported harnesses
 
 | Harness (`provider`) | Transport & session ownership | Supported workflows | Key differences & current limits |
@@ -258,4 +256,4 @@ First-party product code and documentation in this repository are licensed under
 - **Billing and privacy:** honor system via self-reporting and manual invoicing through [wolf@lockedlab.com](mailto:wolf@lockedlab.com); no license server, usage telemetry or license data collection.
 - **Internal use vs. redistribution:** internal use and modification within your tier are permitted; redistributing the software or offering it as a hosted/managed service to third parties requires a separate written agreement. GitHub platform permissions (viewing, cloning, forking) are unaffected.
 
-Starter-derived tooling and support files listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (MIT License), along with third-party dependencies, bundled assets and pinned reference excerpts, remain under their own upstream licenses and notices outside these product-only terms.
+[Agentic Coding Starter](https://github.com/wolfmcnally/agentic-coding-starter) is a separate MIT-licensed project. Starter-derived tooling and support files listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (MIT License), along with third-party dependencies, bundled assets and pinned reference excerpts, remain under their own upstream licenses and notices outside these product-only terms.
