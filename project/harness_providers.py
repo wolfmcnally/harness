@@ -176,6 +176,8 @@ def _claude_ready(request, h, budget, result):
     project directory. No stamp is carried between operations: the caller binds input
     to the returned live process with _claude_post_identity.
     """
+    resolved_cli = shutil.which(h.cli("claude"))
+    _core.require_qualified_runtime_if_pinned("claude", resolved_cli or h.cli("claude"))
     sid = request["target"]["session_id"]
     lifecycle = result["data"].setdefault("lifecycle", {})
     wake = lifecycle.setdefault("wake", {"attempted": False, "outcome": "not_requested"})

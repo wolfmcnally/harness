@@ -765,15 +765,22 @@ def _cli_provider_target(h, vendor, sid, endpoint, budget, *, saved_action=None)
             "endpoint": None,
             "state": row["frontend"],
             "executable": row["executable"]["path"],
+            "executable_target": row["executable"]["path"],
         }
     executable = shutil.which(h.cli(vendor))
     if not executable:
         raise _core.Unavailable("ownership-executable-unavailable")
+    try:
+        executable_target = str(Path(executable).resolve(strict=True))
+    except OSError:
+        raise _core.Unavailable("ownership-executable-unavailable") from None
+    _core.require_qualified_runtime_if_pinned(vendor, executable)
     saved = _cli_storage(h, vendor, sid, budget)
     target = {
         "vendor": vendor,
         "session_id": sid,
         "executable": executable,
+        "executable_target": executable_target,
         "namespace": str(_core._root(h, vendor).resolve()),
         "endpoint": None,
         "path": None,
@@ -939,6 +946,7 @@ def recheck_cli_target(h, binding, budget, action):
         "vendor",
         "session_id",
         "executable",
+        "executable_target",
         "namespace",
         "endpoint",
         "path",

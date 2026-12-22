@@ -471,6 +471,15 @@
       "with": "result.update(status=\"ok\", reason=\"agy-native-input-unconfirmed\")"
     }
   },
+  "pytest:project/tests/test_agy.py::AgyTests::test_qualified_vendor_executable_upgrade_and_negative_controls": {
+    "defect": "Skip pre-resume ACP upgrade qualification check so a version-mismatched ACP server proceeds to session/resume",
+    "expect": "agy-runtime-upgrade-unqualified",
+    "plant": {
+      "path": "project/harness_agy_acp.py",
+      "replace": "                raise Unavailable(\"agy-runtime-upgrade-unqualified\")",
+      "with": "                pass"
+    }
+  },
   "pytest:project/tests/test_agy.py::AgyTests::test_rejected_settings_and_cleaned_resume_recover_without_replaying_setter": {
     "command": "./bin/test -n 0 project/tests/test_agy.py::AgyTests::test_rejected_settings_and_cleaned_resume_recover_without_replaying_setter",
     "defect": "Leave a permanent uncertainty latch after a correlated native setter rejection.",
@@ -576,12 +585,12 @@
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_tos_supported_acp_boundary_and_no_bypass_flags": {
-    "defect": "Pass --dangerously-skip-permissions on agy acp launch",
-    "expect": "supported ACP argv only, with no bypass or spoofing flags",
+    "defect": "Report stale 0.1.0 clientInfo version in harness_agy_acp.ACP.initialize instead of 0.1.1",
+    "expect": "0.1.1",
     "plant": {
-      "path": "project/harness_agy.py",
-      "replace": "            \"antigravity-cli\",\n        ]",
-      "with": "            \"antigravity-cli\",\n            \"--dangerously-skip-permissions\",\n        ]"
+      "path": "project/harness_agy_acp.py",
+      "replace": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.1\"},",
+      "with": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.0\"},"
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_trust_final_compare_and_lost_readback_keep_effect_truth": {
@@ -1915,6 +1924,15 @@
       "path": "project/harness",
       "replace": "([\"cli\"] if vendor == \"claude\" else [\"cli\", \"daemon\"])",
       "with": "([\"cli\", \"daemon\"] if vendor == \"claude\" else [\"cli\", \"daemon\"])"
+    }
+  },
+  "pytest:project/tests/test_update.py::UpdateTests::test_cross_provider_version_relations_and_update_provenance_guards": {
+    "defect": "Treat an explicitly configured empty qualified_executables list as unpinned in require_qualified_runtime_if_pinned",
+    "expect": "Unavailable not raised",
+    "plant": {
+      "path": "project/harness_core.py",
+      "replace": "    if indexed is None:\n        return None\n    try:\n        resolved, before_stamp",
+      "with": "    if not indexed:\n        return None\n    try:\n        resolved, before_stamp"
     }
   },
   "pytest:project/tests/test_update.py::UpdateTests::test_daemon_restoration_preserves_disposition": {

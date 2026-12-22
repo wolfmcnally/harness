@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import itertools
 import json
 import os
@@ -15,6 +16,7 @@ import signal
 import socket
 import stat
 import subprocess
+import sys
 import time
 import uuid
 
@@ -120,12 +122,42 @@ def action_identity(action):
     }
 
 
+def _core_module():
+    cached = sys.modules.get("harness_core")
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(
+        "harness_core", Path(__file__).resolve().with_name("harness_core.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["harness_core"] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop("harness_core", None)
+        raise
+    return module
+
+
 class ACP:
     """One owned bounded JSON-lines connection; no automatic prompt retry."""
 
-    def __init__(self, namespace, cwd):
+    def __init__(self, namespace, cwd, *, verified_executable=None):
+        argv = namespace.argv()
+        self.runtime_guard = None
+        if verified_executable is not None:
+            if (argv[0], file_sha256(argv[0])) != verified_executable:
+                raise Unavailable("agy-runtime-changed")
+        else:
+            core = _core_module()
+            try:
+                pinned = core.require_qualified_runtime_if_pinned("agy", argv[0])
+            except core.Unavailable:
+                raise Unavailable("agy-runtime-changed") from None
+            if isinstance(pinned, dict) and pinned.get("authentic_replacement"):
+                self.runtime_guard = pinned
         self.process = subprocess.Popen(
-            namespace.argv(),
+            argv,
             cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -541,7 +573,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.1.0"},
+                "clientInfo": {"name": "harness", "version": "0.1.1"},
             },
             15,
         )
@@ -550,14 +582,60 @@ class ACP:
         capabilities = initialized.get("agentCapabilities", {})
         if not isinstance(capabilities, dict) or len(encode(capabilities)) > 8192:
             raise Unavailable("agy-native-capabilities-invalid")
+        if self.runtime_guard is not None:
+            self._verify_server_progression(
+                initialized,
+                server_name=self.runtime_guard.get("server_name"),
+                prior_version=self.runtime_guard.get("min_version"),
+            )
         self.capabilities = capabilities
         return initialized
 
+    @staticmethod
+    def _verify_server_progression(
+        initialized, *, server_name, prior_version=None, expected_version=None
+    ):
+        server = initialized.get("agentInfo")
+        if not isinstance(server, dict) or server.get("name") != server_name:
+            raise Unavailable("agy-runtime-upgrade-unqualified")
+        observed_version = server.get("version")
+        if expected_version is not None and observed_version != expected_version:
+            raise Unavailable("agy-runtime-upgrade-unqualified")
+        core = _core_module()
+        if prior_version is not None:
+            allowed, _ = core.version_upgrade_allowed("agy", prior_version, observed_version)
+            if not allowed:
+                raise Unavailable("agy-runtime-upgrade-unqualified")
+        elif core.parse_provider_version("agy", observed_version) is None:
+            raise Unavailable("agy-runtime-upgrade-unqualified")
+
     def setup(
-        self, cwd, *, session_id=None, model=None, effort=None, execution_mode=None, deadline=None
+        self,
+        cwd,
+        *,
+        session_id=None,
+        model=None,
+        effort=None,
+        execution_mode=None,
+        deadline=None,
+        expected_upgrade=None,
+        min_version=None,
     ):
         self.setup_deadline = deadline
         initialized = self.initialize()
+        if expected_upgrade is not None:
+            self._verify_server_progression(
+                initialized,
+                server_name=expected_upgrade.get("server_name"),
+                prior_version=expected_upgrade.get("prior_version"),
+                expected_version=expected_upgrade.get("version"),
+            )
+        elif min_version is not None:
+            self._verify_server_progression(
+                initialized,
+                server_name="Antigravity ACP Server",
+                prior_version=min_version,
+            )
         method = "session/new"
         params = {"cwd": cwd, "mcpServers": []}
         if session_id:

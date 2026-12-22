@@ -2,13 +2,35 @@
 
 import base64
 import hashlib
+import importlib.util
 import json
 import os
+from pathlib import Path
 import select
+import shutil
 import stat
 import struct
 import subprocess
+import sys
 import uuid
+
+
+def _core_module():
+    cached = sys.modules.get("harness_core")
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(
+        "harness_core", Path(__file__).resolve().with_name("harness_core.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["harness_core"] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop("harness_core", None)
+        raise
+    return module
+
 
 _LIMIT = 4 * 1024 * 1024
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -95,6 +117,14 @@ class CodexProxy:
         # resolved path. Both the published leaf and socket target must persist.
         self.path = path
         self.endpoint_identity = _endpoint_identity(path)
+        codex_bin = shutil.which(self.h.cli("codex"))
+        core = _core_module()
+        try:
+            pinned = core.require_qualified_runtime_if_pinned(
+                "codex", codex_bin or self.h.cli("codex")
+            )
+        except core.Unavailable as exc:
+            raise ProxyUnavailable(str(exc)) from None
         try:
             self._left()
             self.proc = subprocess.Popen(
@@ -108,13 +138,28 @@ class CodexProxy:
             os.set_blocking(self.proc.stdout.fileno(), False)
             self._handshake()
             self._check_endpoint()
-            self._request(
+            init_reply = self._request(
                 "initialize",
                 {
                     "clientInfo": {"name": "harness", "version": "1"},
                     "capabilities": {"experimentalApi": True},
                 },
             )
+            if (
+                isinstance(pinned, dict)
+                and pinned.get("authentic_replacement")
+                and pinned.get("min_version")
+                and isinstance(init_reply, dict)
+            ):
+                user_agent = init_reply.get("userAgent") or init_reply.get("version")
+                if isinstance(user_agent, str):
+                    match = core._VERSION_SEGMENT_RE.search(user_agent)
+                    if match is not None:
+                        allowed, _ = core.version_upgrade_allowed(
+                            "codex", pinned["min_version"], f"codex-cli {match.group(1)}"
+                        )
+                        if not allowed:
+                            raise ProxyUnavailable("runtime-not-qualified")
             self._send_json({"method": "initialized"})
             self._check_endpoint()
             return self

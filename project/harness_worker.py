@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -636,9 +637,13 @@ def new_worker_creation(
     try:
         if vendor == "agy":
             try:
-                _core._agy_module().executable()
+                _core._agy_module()._require_pinned_runtime()
             except _core._agy_module().Unavailable as exc:
                 raise _core.Unavailable(str(exc)) from None
+        else:
+            _core.require_qualified_runtime_if_pinned(
+                vendor, shutil.which(h.cli(vendor)) or h.cli(vendor)
+            )
         if vendor in {"claude", "agy"}:
             request = {
                 "protocol": _core.PROTOCOL,

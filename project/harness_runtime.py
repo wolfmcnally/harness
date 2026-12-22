@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -247,6 +248,16 @@ def cli(harness: str) -> str:
     return os.getenv(f"HARNESS_{harness.upper()}_BIN", harness)
 
 
+def _check_pinned_runtime(harness: str, command: str) -> None:
+    if harness not in {"claude", "codex", "agy"}:
+        return
+    core = _local_api_module().core
+    try:
+        core.require_qualified_runtime_if_pinned(harness, shutil.which(command) or command)
+    except core.Unavailable as exc:
+        raise HarnessError(str(exc)) from None
+
+
 def run(
     harness: str,
     args: list[str],
@@ -256,6 +267,7 @@ def run(
     cwd: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     cmd = [cli(harness), *args]
+    _check_pinned_runtime(harness, cmd[0])
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True, timeout=remaining(timeout), cwd=cwd
@@ -514,9 +526,11 @@ def tui(
     if env.get("TERM") in (None, "", "dumb"):
         env["TERM"] = "xterm-256color"
     output = output if output is not None else Capture()
+    cmd = cli(harness)
+    _check_pinned_runtime(harness, cmd)
     try:
         p = pexpect.spawn(
-            cli(harness),
+            cmd,
             argv,
             env=env,
             encoding="utf-8",

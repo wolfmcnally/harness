@@ -435,6 +435,10 @@ def _update(request, h, budget, result):
                             )
                     if component == "daemon" and row["before"]["state"] == "unknown":
                         raise _core.Unavailable("daemon-disposition-unavailable")
+                    if component == "cli":
+                        context["before_provenance"] = _core.observe_executable_provenance(
+                            vendor, executable
+                        )
                     context["argv"] = [executable, *args]
                     row["outcome"] = "planned" if dry_run else "preflight-ready"
                 except (OSError, ValueError, UnicodeError, _core.Unavailable, TimeoutError) as exc:
@@ -506,12 +510,65 @@ def _update(request, h, budget, result):
                     )
                     before, after = row["before"], row["after"]
                     if after["installed_version"] is None:
+                        if component == "cli":
+                            row["runtime_qualification"] = "installed-unqualified"
+                            row["runtime_qualification_reason"] = (
+                                after.get("reason") or "update-after-version-unavailable"
+                            )
                         raise _core.Unavailable("update-after-version-unavailable")
                     row["version_change"] = (
                         "unchanged"
                         if before["installed_version"] == after["installed_version"]
                         else "changed"
                     )
+                    if before["installed_version"] != after["installed_version"]:
+                        old_v = _core.parse_provider_version(vendor, before["installed_version"])
+                        new_v = _core.parse_provider_version(vendor, after["installed_version"])
+                        if old_v is not None and new_v is not None and new_v < old_v:
+                            raise _core.Unavailable("update-version-downgrade-unqualified")
+                    before_prov = context.get("before_provenance")
+                    if component == "cli":
+                        after_prov = _core.observe_executable_provenance(vendor, executable)
+                        qual_state, qual_reason = _core.classify_runtime_qualification(
+                            vendor,
+                            executable,
+                            after["installed_version"],
+                            observed_provenance=after_prov,
+                            prior_provenance=before_prov,
+                            prior_version=before["installed_version"],
+                            prior_sha256=before_prov.get("sha256") if before_prov else None,
+                        )
+                        row["runtime_qualification"] = qual_state
+                        row["runtime_qualification_reason"] = qual_reason
+                        if before_prov and before_prov.get("verified"):
+                            continuity = (
+                                "scheme",
+                                "identifier",
+                                "team_id",
+                                "authorities",
+                                "hardened_runtime",
+                            )
+                            if not after_prov.get("verified") or any(
+                                before_prov["provenance"][k] != after_prov["provenance"][k]
+                                for k in continuity
+                            ):
+                                raise _core.Unavailable("update-executable-provenance-unqualified")
+                            if after_prov.get("sha256") != before_prov.get("sha256"):
+                                if after_prov["provenance"].get("cdhash") == before_prov[
+                                    "provenance"
+                                ].get("cdhash"):
+                                    raise _core.Unavailable(
+                                        "update-executable-provenance-unqualified"
+                                    )
+                                allowed, _ = _core.version_upgrade_allowed(
+                                    vendor,
+                                    before["installed_version"],
+                                    after["installed_version"],
+                                )
+                                if not allowed:
+                                    raise _core.Unavailable(
+                                        "update-executable-provenance-unqualified"
+                                    )
                     if component == "daemon" and not row["reason"]:
                         native = context["native"]
                         if (
