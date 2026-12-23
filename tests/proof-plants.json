@@ -194,6 +194,15 @@
       "with": "if False:"
     }
   },
+  "pytest:project/tests/test_agy.py::AgyTests::test_existing_session_resume_has_a_longer_bound_than_creation": {
+    "defect": "Reuse the old 15-second native request cap for retained session resume.",
+    "expect": "('session/resume', 15)",
+    "plant": {
+      "path": "project/harness_agy_acp.py",
+      "replace": "setup = self.request(method, params, 20 if session_id else 15)",
+      "with": "setup = self.request(method, params, 15)"
+    }
+  },
   "pytest:project/tests/test_agy.py::AgyTests::test_failed_settings_preserves_the_created_native_identity": {
     "defect": "A setup failure loses the already-created native UUID.",
     "expect": "failed setup retains the exact closed native identity",
@@ -594,12 +603,12 @@
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_tos_supported_acp_boundary_and_no_bypass_flags": {
-    "defect": "Report the preceding release version in ACP initialization.",
-    "expect": "initialize must identify harness honestly with empty clientCapabilities",
+    "defect": "Announce the preceding Harness release in the ACP client identifier.",
+    "expect": "initialize must identify harness honestly",
     "plant": {
       "path": "project/harness_agy_acp.py",
-      "replace": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.2\"}",
-      "with": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.1\"}"
+      "replace": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.4\"}",
+      "with": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.3\"}"
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_trust_final_compare_and_lost_readback_keep_effect_truth": {
