@@ -106,6 +106,14 @@ shasum -a 256 /absolute/path/to/binary
 
 Seed the host's trusted predecessor entry in `qualified_executables` (and preserve legacy predecessor entries such as `1.6.1` when upgrading old records that predate embedded provenance), then write the manifest atomically with mode `0600`. Once a trusted predecessor is anchored in `qualified-runtimes.json` (or recorded in a modern `agy` session's verified `executable.provenance`), routine authentic forward vendor updates at the anchored location pass live strict `codesign`, full-file Mach-O zero-trailing-bytes integrity, distinct `cdhash`, and anti-rollback (`new > old`) checks without requiring a manual digest edit or Harness release per patch, while normal requested native operations report any real interface failure directly. Explicitly empty `qualified_executables: []`, malformed entries, unsafe permissions, unsigned/tampered binaries, wrong signers, foreign paths, downgrades, and unattested legacy self-bootstrapping all refuse fail-closed before spawn.
 
+## Ordinary public source releases
+
+Operator direction, 2026-12-23. Bug fixes for Harness and Folded are delivered as versioned, signed GitHub source releases in their existing public repositories. A qualified release designated as standard procedure carries the operator's standing authorization for its version bump, ordinary signed tag, non-force publication and release entry. The release owner keeps the exact-candidate gates, verifies the signed tag and the published source, and honors any applicable platform or signing confirmation. This authorization covers the existing repositories and release channel. Changes to publication scope, access, or deployment require their own authority.
+
+Build and qualify the exact release candidate, then dogfood that artifact in ordinary use before publishing its tag or release. Use the approved rollout procedure and existing permissions. For a native transport change, verify an actual delivery, same-session wake or resume, and a reply with synthetic data in a designated test session. Keep the installed version, artifact identity, and observed results with the release evidence. Publish the same qualified source and verify it against the dogfooded candidate.
+
+When Harness changes, dogfood its candidate before publishing the signed Harness release. Folded then pins that exact published Harness tag and commit, receives its own version bump of at least a patch, and passes its gates and dogfoods its exact pinned candidate before publication. Historical delivery recovery follows its own controls.
+
 ## Troubleshooting
 
 - **Stale checkout or ambient Python:** Run `harness capabilities` and compare `executable` and `artifacts_sha256` with your intended Git commit. Re-run `./bin/setup` and `install_cli.py` instead of symlinking `project/harness`.
