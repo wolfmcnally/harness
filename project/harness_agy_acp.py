@@ -650,8 +650,8 @@ class ACP:
             method = "session/resume"
             params["sessionId"] = session_id
             self.session_id = session_id
-        # A retained session can need longer to load. request() also applies the caller deadline.
-        setup = self.request(method, params, 20 if session_id else 15)
+        # Native startup may wait on backend readiness before loading a retained session.
+        setup = self.request(method, params, 300 if session_id else 15)
         native_id = setup.get("sessionId", session_id)
         if (
             not isinstance(native_id, str)

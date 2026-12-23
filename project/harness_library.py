@@ -396,9 +396,14 @@ def act_on_session(
                 request["name"] = name
             if action == "compact-status":
                 request["compaction"] = {"boundary_id": boundary_id}
-            request["timeout_seconds"] = _remaining_timeout(
-                budget, 120 if action == "compact" else 25
-            )
+            if action == "steer":
+                maximum = api.AGY_DELIVERY_TIMEOUT
+                if timeout_seconds is None:
+                    # Discovery already consumed part of the original operation budget.
+                    budget.deadline += maximum - timeout
+            else:
+                maximum = 120 if action == "compact" else 25
+            request["timeout_seconds"] = _remaining_timeout(budget, maximum)
             outcome = api.handle_request(request, _runtime)
             if action == "log":
                 if outcome["status"] != "ok" or "reason" in outcome["data"].get("native", {}):

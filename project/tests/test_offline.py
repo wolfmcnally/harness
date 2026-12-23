@@ -1278,8 +1278,10 @@ class PtyInputTransportTests(unittest.TestCase):
 
     def test_cli_prompt_control_bytes_are_restricted_only_for_claude_and_budget_floor_applies(self):
         # Codex and AGY allow literal UTF-8 control characters via CLI steer; Claude refuses.
+        api_contract = h._local_api_module()
         api = SimpleNamespace(
-            Budget=lambda seconds: SimpleNamespace(left=lambda: float(seconds)),
+            Budget=api_contract.Budget,
+            AGY_DELIVERY_TIMEOUT=api_contract.AGY_DELIVERY_TIMEOUT,
             resolve_cli_target=lambda _h, sid_val, vendor, *_a, **_kw: {
                 "vendor": vendor,
                 "session_id": sid_val,
@@ -1305,7 +1307,11 @@ class PtyInputTransportTests(unittest.TestCase):
                         SID, "a\x1bb", endpoint="unix:///fixture.sock"
                     )
                 else:
-                    self.assertEqual(api.handle_request.call_args.args[0]["prompt"], "a\x1bb")
+                    request = api.handle_request.call_args.args[0]
+                    self.assertEqual(request["prompt"], "a\x1bb")
+                    self.assertGreater(
+                        request["timeout_seconds"], 369, "AGY steer lost its startup budget"
+                    )
 
         with (
             patch.object(h, "_local_api_module", return_value=api),

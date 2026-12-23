@@ -1,5 +1,6 @@
 """ACP and exact-workspace proofs with isolated files and a fake native CLI."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import io
 from contextlib import redirect_stdout, redirect_stderr
@@ -43,6 +44,15 @@ for line in sys.stdin:
         pages = json.loads(page_file.read_text()) if page_file.exists() else {'': {'sessions': []}}
         emit({'id': identifier, 'result': pages[params.get('cursor', '')]})
     elif method in ('session/new', 'session/resume'):
+        hold = root / ('hold-resume-' + str(params.get('sessionId')))
+        if method == 'session/resume' and hold.exists():
+            import time
+            hold.with_suffix('.waiting').touch()
+            end = time.monotonic() + 15
+            while hold.exists() and time.monotonic() < end:
+                time.sleep(0.02)
+            if hold.exists():
+                continue
         if method == 'session/resume' and (root / 'stall-resume').exists():
             continue
         if method == 'session/resume' and (root / 'reject-resume').exists():
@@ -1073,7 +1083,85 @@ class AgyTests(unittest.TestCase):
         self.assertEqual(result["session_id"], sid)
         self.assertEqual(
             [(call.args[0], call.args[2]) for call in request.call_args_list],
-            [("initialize", 15), ("session/resume", 20)],
+            [("initialize", 15), ("session/resume", 300)],
+        )
+
+    def test_delivery_budget_covers_healthy_and_slow_revival_without_widening_other_calls(self):
+        delivery = {
+            "protocol": "harness.v1",
+            "operation": "deliver",
+            "target": {"vendor": "agy", "session_id": SID},
+            "prompt": "SYNTHETIC",
+            "correlation": "extended-resume-budget",
+        }
+        for timeout in ({}, {"timeout_seconds": 370}):
+            with self.subTest(timeout=timeout):
+                _, budget = self.api.validate({**delivery, **timeout}, h)
+                self.assertGreater(budget.left(), 369, "AGY delivery must cover a slow resume")
+        with self.assertRaisesRegex(ValueError, "^timeout$"):
+            self.api.validate({**delivery, "timeout_seconds": 371}, h)
+        for request in (
+            {**delivery, "target": {"vendor": "claude", "session_id": SID}},
+            {key: value for key, value in delivery.items() if key != "prompt"}
+            | {"operation": "activity"},
+        ):
+            with self.subTest(request=request):
+                with self.assertRaisesRegex(ValueError, "^timeout$"):
+                    self.api.validate({**request, "timeout_seconds": 26}, h)
+
+    def test_slow_resume_allows_other_sessions_and_reads_but_excludes_settings_writes(self):
+        self.trust_fixture()
+        (self.home / "transcript-enabled").touch()
+        slow, fast = (self.agy.bootstrap(self.ns, str(self.cwd))["session_id"] for _ in range(2))
+        for sid in (slow, fast):
+            self.assertEqual(self.request(sid, "stop")["cleanup"], "ok")
+            self.addCleanup(self.request, sid, "stop")
+
+        hold = self.home / f"hold-resume-{slow}"
+        hold.touch()
+        slow_delivery = {"prompt": "SLOW", "correlation": "slow-existing-session"}
+        fast_delivery = {"prompt": "FAST", "correlation": "fast-existing-session"}
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(self.request, slow, "deliver", **slow_delivery)
+            try:
+                self.until(hold.with_suffix(".waiting").exists)
+                sessions = self.call(
+                    {"protocol": "harness.v1", "operation": "sessions", "target": {"vendor": "agy"}}
+                )
+                self.assertTrue(sessions["data"]["complete"], "delayed resume blocked discovery")
+                delivered = self.request(fast, "deliver", **fast_delivery)
+                self.assertEqual(
+                    delivered["status"], "ok", "delayed resume blocked the fast session"
+                )
+                self.assertEqual(
+                    self.request(fast, "reconcile", **fast_delivery)["dispatch"], "confirmed"
+                )
+                still_pending = self.request(slow, "deliver", **slow_delivery)
+                self.assertEqual(
+                    (still_pending["reason"], still_pending["dispatch"]),
+                    ("session-busy", "not_started"),
+                )
+                with self.assertRaisesRegex(
+                    self.agy.harness_lock.LockUnavailable, "^session-busy$"
+                ):
+                    with self.ns.settings_lock():
+                        self.fail("settings writer overlapped active native startup")
+                self.assertFalse(
+                    pending.done(), "fast session must finish before releasing the slow one"
+                )
+            finally:
+                hold.unlink()
+            self.assertEqual(pending.result(timeout=8)["status"], "ok")
+        self.assertEqual(self.request(slow, "reconcile", **slow_delivery)["dispatch"], "confirmed")
+        journal = [json.loads(row) for row in (self.home / "native.jsonl").read_text().splitlines()]
+        self.assertEqual(
+            [
+                row["params"]["sessionId"]
+                for row in journal
+                if row.get("method") == "session/prompt"
+            ],
+            [fast, slow],
+            "only one input reaches each session",
         )
 
     def test_startup_identity_precedes_options_and_same_read_notification(self):

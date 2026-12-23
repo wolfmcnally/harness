@@ -143,6 +143,7 @@ def bootstrap(
     """Caller holds the exact session lock on revival; creation has an exclusive receipt."""
     if seconds <= 0:
         raise Unavailable("agy-startup-deadline")
+    deadline = time.monotonic() + seconds
     exe = executable()
     exe_sha = file_sha256(exe)
     runtime_min_version = None
@@ -156,7 +157,6 @@ def bootstrap(
         pinned = _require_pinned_runtime(exe)
         if isinstance(pinned, dict) and pinned.get("authentic_replacement"):
             runtime_min_version = pinned.get("min_version")
-    deadline = time.monotonic() + seconds
     root = ns.state_root(create=True)
     intent = root / ("launch-" + uuid.uuid4().hex + ".json")
     token = uuid.uuid4().hex
@@ -458,7 +458,7 @@ def native_sessions(api, ns, budget):
     directory(ns.config)
     child = None
     rows, seen, cursors = {}, 0, set()
-    with ns.settings_lock():
+    with ns.settings_lock(shared=True):
         try:
             child = ACP(ns, str(ns.config))
             child.setup_deadline = budget.deadline
@@ -1466,7 +1466,8 @@ def frontend(intent_path):
         if time.monotonic() >= intent["startup_deadline"]:
             raise Unavailable("agy-startup-deadline")
         reconciled_settings = None
-        with ns.settings_lock():
+        # Hold trust stable against writers without serializing unrelated native startups.
+        with ns.settings_lock(shared=True):
             before, _ = read_private(ns.settings, MAX_SETTINGS)
             settings = json.loads(before, object_pairs_hook=strict_object)
             if cwd not in settings.get("trustedWorkspaces", []):

@@ -39,6 +39,7 @@ maintenance = _load_sibling("harness_maintenance", "harness_maintenance.py")
 
 # Public core surface and CLI helpers exposed on harness_api.
 PROTOCOL = core.PROTOCOL
+AGY_DELIVERY_TIMEOUT = 370
 OPERATIONS = core.OPERATIONS
 CONTROL_OPERATIONS = core.CONTROL_OPERATIONS
 MAINTENANCE_OPERATIONS = core.MAINTENANCE_OPERATIONS
@@ -186,15 +187,21 @@ def validate(request, h):
     correlation = request.get("correlation")
     if correlation is not None and (not isinstance(correlation, str) or len(correlation) > 200):
         raise ValueError("correlation")
-    seconds = request.get(
-        "timeout_seconds",
-        600 if op == "update" else 25 if op in {"compact", "daemon_ensure"} else 10,
-    )
+    default_seconds, maximum_seconds = 10, 25
+    if op == "deliver" and target.get("vendor") == "agy":
+        default_seconds = maximum_seconds = AGY_DELIVERY_TIMEOUT
+    elif op == "update":
+        default_seconds, maximum_seconds = 600, 1800
+    elif op == "compact":
+        default_seconds, maximum_seconds = 25, 120
+    elif op == "daemon_ensure":
+        default_seconds = 25
+    seconds = request.get("timeout_seconds", default_seconds)
     if (
         isinstance(seconds, bool)
         or not isinstance(seconds, (int, float))
         or not math.isfinite(seconds)
-        or not 0.1 <= seconds <= (1800 if op == "update" else 120 if op == "compact" else 25)
+        or not 0.1 <= seconds <= maximum_seconds
     ):
         raise ValueError("timeout")
     for name, low, high, default in (("max_bytes", 1024, 262144, 32768), ("limit", 1, 500, 100)):
@@ -513,6 +520,10 @@ def _capabilities_data(h):
                 "transport": "owned-native-ACP",
                 "text": "literal-utf8",
                 "max_prompt_bytes": core.MAX_PROMPT_BYTES,
+                "delivery_timeout_seconds": {
+                    "maximum": AGY_DELIVERY_TIMEOUT,
+                    "default": AGY_DELIVERY_TIMEOUT,
+                },
                 "nonempty": True,
                 "native_receipt": "qualified-whole-native-item-after-verified-append-boundary",
                 "automatic_replay": False,

@@ -402,8 +402,8 @@ class Namespace:
         ]
 
     @contextmanager
-    def settings_lock(self):
-        with harness_lock.namespace_lock("agy-settings", self.config):
+    def settings_lock(self, *, shared=False):
+        with harness_lock.namespace_lock("agy-settings", self.config, shared=shared):
             yield
 
     def state_root(self, *, create=False):

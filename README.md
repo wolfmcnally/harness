@@ -79,7 +79,7 @@ Use `harness <subcommand> [claude|codex|agy] <other parameters...>`. `new` requi
 | `update claude|codex` | Explicit Mac component updates and nonmutating dry-run plans; caller owns maintenance custody |
 | `rpc` | One bounded harness.v1 JSON request on stdin/stdout |
 
-Antigravity uses typed ACP for owned worker creation, steering, cancellation, retained native logs, settings and compaction. Its MVP does not provide genuine terminal attach or snapshots of ACP workers. Exact-directory trust provisioning is implemented and tested; native trust enforcement remains unproved. See the [Antigravity workflow and qualification matrix](project/API.md#mvp-qualification-and-remaining-native-gaps) for actual supported outcomes and limitations.
+Antigravity uses typed ACP for owned worker creation, steering, cancellation, retained native logs, settings and compaction. Existing-session delivery allows up to five minutes for native resume within a bounded call and proceeds as soon as the session is ready. Its MVP does not provide genuine terminal attach or snapshots of ACP workers. Exact-directory trust provisioning is implemented and tested; native trust enforcement remains unproved. See the [Antigravity workflow and qualification matrix](project/API.md#mvp-qualification-and-remaining-native-gaps) for actual supported outcomes and limitations.
 
 ### Plan and perform component updates
 

@@ -148,6 +148,15 @@
       "with": "status=\"unavailable\",\n            reason=record[\"reason\"],"
     }
   },
+  "pytest:project/tests/test_agy.py::AgyTests::test_delivery_budget_covers_healthy_and_slow_revival_without_widening_other_calls": {
+    "defect": "Apply the ordinary short call timeout to AGY delivery, preventing the long resume budget from reaching the adapter.",
+    "expect": "AGY delivery must cover a slow resume",
+    "plant": {
+      "path": "project/harness_api.py",
+      "replace": "default_seconds = maximum_seconds = AGY_DELIVERY_TIMEOUT",
+      "with": "default_seconds = maximum_seconds = 25"
+    }
+  },
   "pytest:project/tests/test_agy.py::AgyTests::test_diagnostics_and_unsupported_operations_never_start_a_provider": {
     "defect": "Closed diagnostics incorrectly wake a native connection.",
     "expect": "Expected",
@@ -195,12 +204,12 @@
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_existing_session_resume_has_a_longer_bound_than_creation": {
-    "defect": "Reuse the old 15-second native request cap for retained session resume.",
-    "expect": "('session/resume', 15)",
+    "defect": "Keep the 20-second resume cap that cut off a native completion observed after 60 seconds.",
+    "expect": "('session/resume', 20)",
     "plant": {
       "path": "project/harness_agy_acp.py",
-      "replace": "setup = self.request(method, params, 20 if session_id else 15)",
-      "with": "setup = self.request(method, params, 15)"
+      "replace": "setup = self.request(method, params, 300 if session_id else 15)",
+      "with": "setup = self.request(method, params, 20 if session_id else 15)"
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_failed_settings_preserves_the_created_native_identity": {
@@ -543,6 +552,15 @@
       "path": "project/harness_api.py",
       "replace": "except _agy_module().harness_lock.LockUnavailable as exc:\n                raise Unavailable(exc.reason) from None",
       "with": "except _agy_module().harness_lock.LockUnavailable as exc:\n                raise Unavailable(\"generic-error\") from None"
+    }
+  },
+  "pytest:project/tests/test_agy.py::AgyTests::test_slow_resume_allows_other_sessions_and_reads_but_excludes_settings_writes": {
+    "defect": "Keep the namespace settings lock exclusive throughout native startup.",
+    "expect": "delayed resume blocked discovery",
+    "plant": {
+      "path": "project/harness_agy.py",
+      "replace": "with ns.settings_lock(shared=True):\n            before, _ = read_private",
+      "with": "with ns.settings_lock():\n            before, _ = read_private"
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_socket_trickle_cannot_renew_the_total_deadline": {
@@ -1799,12 +1817,12 @@
     }
   },
   "pytest:project/tests/test_offline.py::PtyInputTransportTests::test_cli_prompt_control_bytes_are_restricted_only_for_claude_and_budget_floor_applies": {
-    "defect": "Apply Claude-only PTY control-byte rejection to all CLI steer vendors before vendor resolution",
-    "expect": "1 != 0",
+    "defect": "Drop the AGY-specific budget extension after resolving the native steering target.",
+    "expect": "AGY steer lost its startup budget",
     "plant": {
-      "path": "project/harness",
-      "replace": "    if action == \"steer\":\n        check_prompt_utf8(args.prompt)\n        if vendor == \"claude\":\n            check_prompt(args.prompt)\n",
-      "with": "    if action == \"steer\":\n        check_prompt(args.prompt)\n"
+      "path": "project/harness_library.py",
+      "replace": "budget.deadline += maximum - timeout",
+      "with": "budget.deadline += 0"
     }
   },
   "pytest:project/tests/test_offline.py::PtyInputTransportTests::test_delayed_raw_transition_drains_then_writes_exactly_once": {

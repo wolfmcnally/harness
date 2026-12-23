@@ -35,10 +35,10 @@ def session_lock(vendor, session_id, namespace):
 
 
 @contextmanager
-def namespace_lock(kind, namespace, *extra, wait_until=None):
-    """Exclude cooperating callers for a namespace-scoped operation."""
+def namespace_lock(kind, namespace, *extra, wait_until=None, shared=False):
+    """Serialize namespace writes against other writers and shared readers."""
     identity = [str(kind), str(Path(namespace).resolve()), *(str(item) for item in extra)]
-    with _identity_lock(identity, wait_until=wait_until):
+    with _identity_lock(identity, wait_until=wait_until, shared=shared):
         yield
 
 
@@ -54,7 +54,7 @@ def provider_update_lock(vendor):
 
 
 @contextmanager
-def _identity_lock(identity, *, wait_until=None):
+def _identity_lock(identity, *, wait_until=None, shared=False):
     key = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
     root = lock_directory()
     directory_fd = fd = None
@@ -80,9 +80,10 @@ def _identity_lock(identity, *, wait_until=None):
             or info.st_nlink != 1
         ):
             raise LockUnavailable("unsafe-lock-directory")
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
         while True:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, mode | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 if wait_until is None:
