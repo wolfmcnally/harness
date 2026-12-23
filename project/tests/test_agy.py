@@ -1063,6 +1063,19 @@ class AgyTests(unittest.TestCase):
                 child.set_option("execution_mode", "auto")
             write.assert_not_called()
 
+    def test_existing_session_resume_has_a_longer_bound_than_creation(self):
+        original, sid = self.connection()
+        original.close()
+        child = self.agy.ACP(self.ns, str(self.cwd))
+        self.addCleanup(child.close)
+        with patch.object(child, "request", wraps=child.request) as request:
+            result = child.setup(str(self.cwd), session_id=sid)
+        self.assertEqual(result["session_id"], sid)
+        self.assertEqual(
+            [(call.args[0], call.args[2]) for call in request.call_args_list],
+            [("initialize", 15), ("session/resume", 20)],
+        )
+
     def test_startup_identity_precedes_options_and_same_read_notification(self):
         (self.home / "startup-notice").touch()
         child, sid = self.connection()
@@ -2992,7 +3005,7 @@ class AgyTests(unittest.TestCase):
                 {
                     "protocolVersion": 1,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "harness", "version": "0.1.3"},
+                    "clientInfo": {"name": "harness", "version": "0.1.4"},
                 },
                 "initialize must identify harness honestly with empty clientCapabilities",
             )

@@ -1,6 +1,6 @@
 [project]
 name = "harness"
-version = "0.1.3"
+version = "0.1.4"
 description = "Local native-session CLI and harness.v1 automation for Claude Code, OpenAI Codex, and Antigravity."
 requires-python = ">=3.11"
 classifiers = ["Private :: Do Not Upload"]

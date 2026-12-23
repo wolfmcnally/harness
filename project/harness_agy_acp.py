@@ -573,7 +573,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.1.3"},
+                "clientInfo": {"name": "harness", "version": "0.1.4"},
             },
             15,
         )
@@ -650,7 +650,8 @@ class ACP:
             method = "session/resume"
             params["sessionId"] = session_id
             self.session_id = session_id
-        setup = self.request(method, params, 15)
+        # A retained session can need longer to load. request() also applies the caller deadline.
+        setup = self.request(method, params, 20 if session_id else 15)
         native_id = setup.get("sessionId", session_id)
         if (
             not isinstance(native_id, str)
