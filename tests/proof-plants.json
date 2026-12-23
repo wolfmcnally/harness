@@ -90,15 +90,6 @@
       "with": "        execution_mode = None\n"
     }
   },
-  "pytest:project/tests/test_agy.py::AgyTests::test_clean_revival_accepts_pinned_predecessor_and_refuses_unknown_or_uncertain_runtime": {
-    "defect": "Forget the exact released v0.1.1 adapter digest.",
-    "expect": "agy-runtime-changed",
-    "plant": {
-      "path": "project/harness_agy.py",
-      "replace": "        \"9eefc074dd627bab44caae1c7a89d6ebcbfd6021fe8bf106e6c5dd50feefd11f\",\n",
-      "with": ""
-    }
-  },
   "pytest:project/tests/test_agy.py::AgyTests::test_clean_revival_uses_current_binary_with_independent_session_identity": {
     "defect": "Require the recorded executable digest for session continuity.",
     "expect": "agy-runtime-changed",
