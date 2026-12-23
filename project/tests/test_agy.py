@@ -43,6 +43,8 @@ for line in sys.stdin:
         pages = json.loads(page_file.read_text()) if page_file.exists() else {'': {'sessions': []}}
         emit({'id': identifier, 'result': pages[params.get('cursor', '')]})
     elif method in ('session/new', 'session/resume'):
+        if method == 'session/resume' and (root / 'stall-resume').exists():
+            continue
         if method == 'session/resume' and (root / 'reject-resume').exists():
             emit({'id': identifier, 'error': {'code': -32002, 'message': 'session not found'}})
             continue
@@ -2562,6 +2564,43 @@ class AgyTests(unittest.TestCase):
         child.close()
         self.assertTrue(child.closed, "poisoned native stream is cleaned without more frames")
 
+    def test_reconcile_binds_failed_resume_cleanup_to_the_pre_input_delivery(self):
+        self.trust_fixture()
+        sid = self.agy.bootstrap(self.ns, str(self.cwd))["session_id"]
+        self.assertEqual(self.request(sid, "stop")["cleanup"], "ok")
+        (self.home / "stall-resume").touch()
+        delivery = {"prompt": "Never submitted", "correlation": "stalled-resume"}
+        initial = self.request(sid, "deliver", timeout_seconds=1, **delivery)
+        self.assertEqual(
+            (initial["status"], initial["dispatch"], initial["reason"]),
+            ("uncertain", "not_started", "agy-startup-uncertain"),
+        )
+        initial_resume = initial["data"]["lifecycle"]["resume"]
+        receipt = Path(initial_resume["intent"])
+        self.until(lambda: json.loads(receipt.read_bytes())["state"] == "failed")
+        result = self.request(sid, "reconcile", **delivery)
+        self.assertEqual(
+            (result["dispatch"], result["cleanup"]),
+            ("not_started", "ok"),
+            "EXACT_PREINPUT_CLEANUP_MISSING",
+        )
+        self.assertFalse(result["partial"] or result["truncated"])
+        self.assertEqual(
+            result["data"]["lifecycle"]["resume"]["generation"],
+            initial_resume["generation"],
+        )
+        for change in ({"correlation": "different"}, {"prompt": "Different bytes"}):
+            result = self.request(sid, "reconcile", **{**delivery, **change})
+            self.assertEqual((result["status"], result["dispatch"]), ("uncertain", "possible"))
+        journal = [
+            json.loads(line) for line in (self.home / "native.jsonl").read_text().splitlines()
+        ]
+        self.assertNotIn("session/prompt", [row.get("method") for row in journal])
+        key = self.agy.digest([sid, delivery["correlation"]])
+        (self.ns.state_root() / f"attempt-{key}.json").touch()
+        result = self.request(sid, "reconcile", **delivery)
+        self.assertEqual((result["status"], result["dispatch"]), ("uncertain", "possible"))
+
     def test_startup_deadline_reaches_frontend_and_retains_resume_intent(self):
         self.trust_fixture()
         self.binary.write_text(
@@ -3579,7 +3618,7 @@ class AgyTests(unittest.TestCase):
             execution_mode="auto",
         )
         sid = record["session_id"]
-        predecessor_source = "2e8dedef5898c74b1282890c0a3908bb72737fda6bd4f62777153ff7b0a266fd"
+        predecessor_source = "9eefc074dd627bab44caae1c7a89d6ebcbfd6021fe8bf106e6c5dd50feefd11f"
         stopped = False
         try:
             first = self.request(sid, "deliver", prompt="READY", correlation="pred-before")

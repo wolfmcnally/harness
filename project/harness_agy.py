@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import selectors
 import socket
@@ -99,6 +100,8 @@ PRIOR_RUNTIME_SOURCES = frozenset(
         "9da3e449df92d8c4cf3c4836418bdb0e687df3535c2c7181183b9e2f140e47ad",
         # Released Harness v0.1.0 (759b80a20af789ec4bd10011129d778580acd141).
         "3908a3e7f33b30c171e1b9ab403f3064ee18575cf9cec162453b51bb0c2b82d5",
+        # Published Harness v0.1.1 (ae77e57d87c712cd1f12f6ab3d5c5869f7d14f50).
+        "9eefc074dd627bab44caae1c7a89d6ebcbfd6021fe8bf106e6c5dd50feefd11f",
         # Pinned predecessor adapter digest.
         "74ad7a5c0e0c7a4db8e223422234d783a941cce112b51aae4b90e06a70b633b0",
     }
@@ -187,6 +190,7 @@ def bootstrap(
     seconds=50,
     lifecycle=None,
     executable_upgrade=None,
+    delivery_key=None,
 ):
     """Caller holds the exact session lock on revival; creation has an exclusive receipt."""
     if seconds <= 0:
@@ -239,6 +243,8 @@ def bootstrap(
         "expected_executable": {"path": exe, "sha256": exe_sha},
         "runtime_min_version": runtime_min_version,
     }
+    if delivery_key is not None:
+        value["delivery_key"] = delivery_key
     write_private(intent, value, exclusive=True)
     if session_id is not None:
         if (
@@ -262,6 +268,8 @@ def bootstrap(
     # is the recovery surface even if this one-shot caller disappears.
     if lifecycle is not None:
         lifecycle.update(attempted=True, outcome="uncertain", intent=str(intent))
+        if delivery_key is not None:
+            lifecycle["generation"] = token
     try:
         process = subprocess.Popen(
             [sys.executable, "-E", "-s", str(Path(__file__).resolve()), "--frontend", str(intent)],
@@ -869,7 +877,61 @@ def _trim_trace_result(api, result, cap):
         result["data"]["attempts_omitted"] += _trim_oldest(api, result, attempts, cap)
 
 
+def _resume_cleanup(ns, session_id, record, request):
+    """Return cleanup only for the latest failed pre-input launch of this exact delivery."""
+    correlation = request.get("correlation")
+    receipt = record.get("launch_intent")
+    if not (
+        correlation
+        and receipt
+        and record.get("frontend") == "failed"
+        and record.get("cleanup") == "completed"
+    ):
+        return None
+    root = ns.state_root()
+    intent_path = Path(receipt)
+    if intent_path.parent != root or not re.fullmatch(
+        r"launch-[0-9a-f]{32}\.json", intent_path.name
+    ):
+        return None
+    try:
+        raw, _ = read_private(intent_path, atomic_snapshot=True)
+        intent = json.loads(raw, object_pairs_hook=strict_object)
+        if not (
+            isinstance(intent, dict)
+            and intent.get("failed_before_ready") is True
+            and intent.get("state") == "failed"
+            and intent.get("cleanup") == "completed"
+            and intent.get("namespace") == str(ns.home)
+            and intent.get("session_id") == session_id
+            and intent.get("cwd") == record["cwd"]
+            and intent.get("nonce") == record["nonce"]
+            and intent.get("delivery_key") == digest([correlation, request["prompt"]])
+        ):
+            return None
+    except (OSError, ValueError, Unavailable):
+        return None
+    # A retained input attempt contradicts this pre-input disposition, even
+    # when the transcript is unavailable or the attempt has left the ring.
+    try:
+        (root / ("attempt-" + digest([session_id, correlation]) + ".json")).lstat()
+    except FileNotFoundError:
+        return {"attempted": True, "outcome": "failed", "generation": record["nonce"]}
+    except OSError:
+        pass
+    return None
+
+
 def _handle_trace_or_reconcile(api, ns, session_id, record, op, request, result):
+    if op == "reconcile":
+        resume = _resume_cleanup(ns, session_id, record, request)
+        if resume is not None:
+            result.update(
+                cleanup="ok",
+                reason="agy-resume-cleanup-observed",
+                data={"lifecycle": {"resume": resume}},
+            )
+            return
     result["data"] = {
         "events": record["events"],
         "event_count": record["event_count"],
@@ -912,7 +974,8 @@ def _handle_trace_or_reconcile(api, ns, session_id, record, op, request, result)
     _trim_trace_result(api, result, request.get("max_bytes", 32768) - 1)
 
 
-def _ensure_live_frontend(ns, session_id, record, op, result, budget):
+def _ensure_live_frontend(ns, session_id, record, request, result, budget):
+    op = request["operation"]
     try:
         # Positive native cleanup can precede the old listener's close.
         # Its stale socket is not evidence of a usable live frontend.
@@ -949,6 +1012,9 @@ def _ensure_live_frontend(ns, session_id, record, op, result, budget):
         seconds=budget.left(),
         lifecycle=lifecycle,
         executable_upgrade=upgrade,
+        delivery_key=digest([request["correlation"], request["prompt"]])
+        if op == "deliver"
+        else None,
         **record.get("selected_settings", {}),
     )
     return record, socket_request(ns, record, "status", min(budget.left(), 2))
@@ -1056,7 +1122,7 @@ def handle(api, h, request, result, budget):
         if op in {"trace", "reconcile"}:
             _handle_trace_or_reconcile(api, ns, session_id, record, op, request, result)
             return
-        record, answer = _ensure_live_frontend(ns, session_id, record, op, result, budget)
+        record, answer = _ensure_live_frontend(ns, session_id, record, request, result, budget)
         if answer is None:
             return
         _handle_live_command(api, ns, session_id, record, op, request, answer, result, budget)
@@ -1436,6 +1502,8 @@ def _frontend_record_failure(
             failure_reason=reason,
         )
         save(ns, record)
+    if "delivery_key" in intent:
+        intent["failed_before_ready"] = intent["state"] == "not_started"
     intent.update(state="failed", reason=reason, cleanup=cleanup)
     write_private(intent_path, intent)
 

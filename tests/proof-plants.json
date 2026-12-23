@@ -91,12 +91,12 @@
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_clean_revival_accepts_pinned_predecessor_and_refuses_unknown_or_uncertain_runtime": {
-    "defect": "Disable single-hop pinned predecessor acceptance in harness_agy._runtime_matches()",
+    "defect": "Forget the exact released v0.1.1 adapter digest.",
     "expect": "agy-runtime-changed",
     "plant": {
       "path": "project/harness_agy.py",
-      "replace": "    return (\n        source in PRIOR_RUNTIME_SOURCES\n        and not record.get(\"settings_uncertain\")\n        and not any(attempt.get(\"state\") == \"possible\" for attempt in record.get(\"attempts\", []))\n    )",
-      "with": "    return False"
+      "replace": "        \"9eefc074dd627bab44caae1c7a89d6ebcbfd6021fe8bf106e6c5dd50feefd11f\",\n",
+      "with": ""
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_cli_forwards_agy_controls_and_prints_requested_native_tail": {
@@ -478,6 +478,15 @@
       "path": "project/harness_agy_acp.py",
       "replace": "                raise Unavailable(\"agy-runtime-upgrade-unqualified\")",
       "with": "                pass"
+    }
+  },
+  "pytest:project/tests/test_agy.py::AgyTests::test_reconcile_binds_failed_resume_cleanup_to_the_pre_input_delivery": {
+    "defect": "Omit the same-generation cleanup attestation from reconcile.",
+    "expect": "EXACT_PREINPUT_CLEANUP_MISSING",
+    "plant": {
+      "path": "project/harness_agy.py",
+      "replace": "        resume = _resume_cleanup(ns, session_id, record, request)\n",
+      "with": "        resume = None\n"
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_rejected_settings_and_cleaned_resume_recover_without_replaying_setter": {
