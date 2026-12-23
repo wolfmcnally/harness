@@ -573,7 +573,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.1.1"},
+                "clientInfo": {"name": "harness", "version": "0.1.2"},
             },
             15,
         )

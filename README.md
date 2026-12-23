@@ -2,7 +2,7 @@
 
 Running AI coding workers across different command-line tools normally means juggling incompatible commands, storage layouts, terminal behaviors, and automation protocols. Harness gives you one way to start, resume, steer, and inspect AI coding workers on a machine, even when they run in different coding tools. Each tool still owns its sessions and enforces its own permissions.
 
-**Preview (0.1.1):** Harness 0.1.1 is an early public preview release. Features, commands, and automation schemas may change, and no guarantees are made. Feedback is welcome via [GitHub Issues](https://github.com/wolfmcnally/harness/issues).
+**Preview (0.1.2):** Harness 0.1.2 is an early public preview release. Features, commands, and automation schemas may change, and no guarantees are made. Feedback is welcome via [GitHub Issues](https://github.com/wolfmcnally/harness/issues).
 
 ## Supported harnesses
 
@@ -16,12 +16,12 @@ Running AI coding workers across different command-line tools normally means jug
 
 **Prerequisites:** macOS (primary qualified host for `update` and kernel `F_GETPATH` path checks), Python 3.11+ (default pinned `3.14.6`), `uv` (`>= 0.9.26`), optional `zstd` for compressed transcripts/rollouts, and unmodified installed vendor CLIs (`claude`, `codex`, and/or `agy`) already signed in and configured natively. Harness never bootstraps provider logins or global credentials.
 
-**Source, version, and channel:** Harness `0.1.1` is distributed from a Git source checkout at [https://github.com/wolfmcnally/harness](https://github.com/wolfmcnally/harness) (check out the `v0.1.1` release tag); there is no PyPI package or binary release channel yet (`project/pyproject.toml` declares `0.1.1` with `Private :: Do Not Upload` and `package = false`). Verify your checkout's file hashes with `capabilities` (`artifacts_sha256`) rather than assuming remote or unintegrated commits are already installed on a host. Source capability, native qualification, and installed deployment are separate facts.
+**Source, version, and channel:** Harness `0.1.2` is distributed from a Git source checkout at [https://github.com/wolfmcnally/harness](https://github.com/wolfmcnally/harness) (check out the `v0.1.2` release tag); there is no PyPI package or binary release channel yet (`project/pyproject.toml` declares `0.1.2` with `Private :: Do Not Upload` and `package = false`). Verify your checkout's file hashes with `capabilities` (`artifacts_sha256`) rather than assuming remote or unintegrated commits are already installed on a host. Source capability, native qualification, and installed deployment are separate facts.
 
-1. Clone the `v0.1.1` release and provision the locked isolated environment (`project/.venv`) from the repository root using the hash-pinned dependencies in `project/requirements.txt`:
+1. Clone the `v0.1.2` release and provision the locked isolated environment (`project/.venv`) from the repository root using the hash-pinned dependencies in `project/requirements.txt`:
 
 ```sh
-git clone --branch v0.1.1 https://github.com/wolfmcnally/harness.git
+git clone --branch v0.1.2 https://github.com/wolfmcnally/harness.git
 cd harness
 ```
 

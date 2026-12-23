@@ -594,12 +594,12 @@
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_tos_supported_acp_boundary_and_no_bypass_flags": {
-    "defect": "Report stale 0.1.0 clientInfo version in harness_agy_acp.ACP.initialize instead of 0.1.1",
-    "expect": "0.1.1",
+    "defect": "Report the preceding release version in ACP initialization.",
+    "expect": "initialize must identify harness honestly with empty clientCapabilities",
     "plant": {
       "path": "project/harness_agy_acp.py",
-      "replace": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.1\"},",
-      "with": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.0\"},"
+      "replace": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.2\"}",
+      "with": "\"clientInfo\": {\"name\": \"harness\", \"version\": \"0.1.1\"}"
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_trust_final_compare_and_lost_readback_keep_effect_truth": {

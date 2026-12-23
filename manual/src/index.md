@@ -2,7 +2,7 @@
 
 Running AI coding workers across different command-line tools normally means juggling incompatible commands, storage layouts, terminal behaviors, and automation protocols. Harness gives you one way to start, resume, steer, and inspect AI coding workers on a machine, even when they run in different coding tools. Each tool still owns its sessions and enforces its own permissions.
 
-> **Preview (0.1.1):** Harness 0.1.1 is an early public preview release. Features, commands, and automation schemas may change, and no guarantees are made. Feedback is welcome via [GitHub Issues](https://github.com/wolfmcnally/harness/issues).
+> **Preview (0.1.2):** Harness 0.1.2 is an early public preview release. Features, commands, and automation schemas may change, and no guarantees are made. Feedback is welcome via [GitHub Issues](https://github.com/wolfmcnally/harness/issues).
 
 Harness provides a command-first CLI and a versioned `harness.v1` automation boundary where mechanical transport, observed native input, and recipient completion remain distinct. See [Install and test](development.md) to set up a source checkout, [Transport safety](safety.md) for custody and failure boundaries, and the [canonical API](https://github.com/wolfmcnally/harness/blob/master/project/API.md) for the exact wire contract.
 
