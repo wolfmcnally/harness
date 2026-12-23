@@ -92,20 +92,6 @@ def trust_snapshot(*args, **kwargs):
 trust = _store.trust
 
 
-PRIOR_RUNTIME_SOURCES = frozenset(
-    {
-        # Single-hop predecessor adapter digest verified from pinned Harness 220be27e0860.
-        "2e8dedef5898c74b1282890c0a3908bb72737fda6bd4f62777153ff7b0a266fd",
-        # Single-hop predecessor adapter digest verified from pinned Harness 6188ee4e6ff9.
-        "9da3e449df92d8c4cf3c4836418bdb0e687df3535c2c7181183b9e2f140e47ad",
-        # Released Harness v0.1.0 (759b80a20af789ec4bd10011129d778580acd141).
-        "3908a3e7f33b30c171e1b9ab403f3064ee18575cf9cec162453b51bb0c2b82d5",
-        # Published Harness v0.1.1 (ae77e57d87c712cd1f12f6ab3d5c5869f7d14f50).
-        "9eefc074dd627bab44caae1c7a89d6ebcbfd6021fe8bf106e6c5dd50feefd11f",
-        # Pinned predecessor adapter digest.
-        "74ad7a5c0e0c7a4db8e223422234d783a941cce112b51aae4b90e06a70b633b0",
-    }
-)
 MAX_EXECUTABLE_HISTORY = 16
 
 
@@ -127,55 +113,18 @@ def _require_pinned_runtime(exe=None):
         raise Unavailable("agy-runtime-changed") from None
 
 
-def _runtime_transition(record):
-    """Verify exact runtime match or independently qualified upgrade transition.
-
-    Returns None on exact match, or an upgrade descriptor dict on a verified
-    clean transition. Never executes an unverified candidate binary.
-    """
-    exe = executable()
-    exe_sha = file_sha256(exe)
+def _authorize_resume_executable(record, exe):
+    """Authorize today's binary independently of the saved native session's history."""
     recorded = record.get("executable")
     if not isinstance(recorded, dict) or recorded.get("path") != exe:
         raise Unavailable("agy-runtime-changed")
-    exe_exact = recorded.get("sha256") == exe_sha
-    source = record.get("runtime_source")
-    source_exact = source == runtime_source()
-    source_prior = source in PRIOR_RUNTIME_SOURCES
-    if not (source_exact or source_prior):
-        raise Unavailable("agy-runtime-changed")
-    if exe_exact and source_exact:
-        _require_pinned_runtime(exe)
-        return None
-    # Any adapter or executable transition requires a clean, settled session.
-    if record.get("settings_uncertain") or any(
-        attempt.get("state") == "possible" for attempt in record.get("attempts", [])
-    ):
-        raise Unavailable("agy-runtime-changed")
-    if exe_exact:
-        _require_pinned_runtime(exe)
-        return None
+    pinned = _require_pinned_runtime(exe)
+    if pinned is not None:
+        return pinned
     try:
-        verified = _core.verify_qualified_executable_transition(
-            "agy",
-            recorded,
-            exe,
-            prior_server=record.get("native", {}).get("server"),
-            require_same_path=True,
-        )
+        return _core.verify_executable_provenance("agy", exe)
     except _core.Unavailable:
         raise Unavailable("agy-runtime-changed") from None
-    if verified["sha256"] != exe_sha:
-        raise Unavailable("agy-runtime-changed")
-    return verified
-
-
-def _runtime_matches(record):
-    try:
-        _runtime_transition(record)
-        return True
-    except Unavailable:
-        return False
 
 
 def bootstrap(
@@ -189,7 +138,6 @@ def bootstrap(
     execution_mode=None,
     seconds=50,
     lifecycle=None,
-    executable_upgrade=None,
     delivery_key=None,
 ):
     """Caller holds the exact session lock on revival; creation has an exclusive receipt."""
@@ -198,8 +146,11 @@ def bootstrap(
     exe = executable()
     exe_sha = file_sha256(exe)
     runtime_min_version = None
-    if executable_upgrade is not None:
-        if executable_upgrade.get("path") != exe or executable_upgrade.get("sha256") != exe_sha:
+    predecessor = load(ns, session_id) if session_id is not None else None
+    verified_runtime = None
+    if predecessor is not None:
+        verified_runtime = _authorize_resume_executable(predecessor, exe)
+        if verified_runtime["path"] != exe or verified_runtime["sha256"] != exe_sha:
             raise Unavailable("agy-runtime-changed")
     else:
         pinned = _require_pinned_runtime(exe)
@@ -209,10 +160,8 @@ def bootstrap(
     root = ns.state_root(create=True)
     intent = root / ("launch-" + uuid.uuid4().hex + ".json")
     token = uuid.uuid4().hex
-    predecessor = None
     reconcile_settings = False
-    if session_id is not None:
-        predecessor = load(ns, session_id)
+    if predecessor is not None:
         reconcile_settings = bool(predecessor.get("settings_uncertain"))
         selected_settings = predecessor.get("selected_settings", {})
         model = model if model is not None else selected_settings.get("model")
@@ -239,7 +188,7 @@ def bootstrap(
         "state": "not_started",
         "startup_deadline": deadline,
         "reconcile_settings": reconcile_settings,
-        "executable_upgrade": executable_upgrade,
+        "verified_runtime": verified_runtime,
         "expected_executable": {"path": exe, "sha256": exe_sha},
         "runtime_min_version": runtime_min_version,
     }
@@ -1002,7 +951,6 @@ def _ensure_live_frontend(ns, session_id, record, request, result, budget):
         raise Unavailable("agy-frontend-unavailable")
     if record["frontend"] not in {"closed", "failed"} or record["cleanup"] != "completed":
         raise Unavailable("agy-frontend-outcome-uncertain")
-    upgrade = _runtime_transition(record)
     # No prompt is replayed. Explicit new input resumes only the owned id.
     lifecycle = result["data"].setdefault("lifecycle", {}).setdefault("resume", {})
     record = bootstrap(
@@ -1011,7 +959,6 @@ def _ensure_live_frontend(ns, session_id, record, request, result, budget):
         session_id=session_id,
         seconds=budget.left(),
         lifecycle=lifecycle,
-        executable_upgrade=upgrade,
         delivery_key=digest([request["correlation"], request["prompt"]])
         if op == "deliver"
         else None,
@@ -1177,8 +1124,8 @@ def _frontend_prepare_record(ns, intent, cwd, resuming, record, child, setup, re
         }
     exe = executable()
     exe_sha = file_sha256(exe)
-    upgrade = intent.get("executable_upgrade")
-    if upgrade is not None and (upgrade.get("path") != exe or upgrade.get("sha256") != exe_sha):
+    verified = intent.get("verified_runtime")
+    if verified is not None and (verified["path"] != exe or verified["sha256"] != exe_sha):
         raise Unavailable("agy-runtime-changed")
     new_source = runtime_source()
     if resuming and (
@@ -1196,23 +1143,15 @@ def _frontend_prepare_record(ns, intent, cwd, resuming, record, child, setup, re
             }
         )
         record["executable_history"] = history[-MAX_EXECUTABLE_HISTORY:]
-    if upgrade is not None:
+    if verified is not None:
         server = setup.get("server")
-        observed_version = upgrade.get("version") or (
-            server.get("version") if isinstance(server, dict) else None
-        )
+        observed_version = server.get("version") if isinstance(server, dict) else None
         exe_record = {
             "path": exe,
             "sha256": exe_sha,
             "version": observed_version,
-            "provenance": upgrade["provenance"],
+            "provenance": verified["provenance"],
         }
-    elif (
-        resuming
-        and isinstance(record.get("executable"), dict)
-        and record["executable"].get("sha256") == exe_sha
-    ):
-        exe_record = dict(record["executable"])
     else:
         exe_record = {"path": exe, "sha256": exe_sha}
         server = setup.get("server")
@@ -1534,23 +1473,9 @@ def frontend(intent_path):
                 raise Unavailable("agy-trust-before-launch-unverified")
             if time.monotonic() >= intent["startup_deadline"]:
                 raise Unavailable("agy-startup-deadline")
-            upgrade = intent.get("executable_upgrade")
             expected = intent.get("expected_executable")
             exe_now = executable()
             exe_now_sha = file_sha256(exe_now)
-            if resuming:
-                expected_path = (
-                    upgrade.get("path")
-                    if upgrade is not None
-                    else record.get("executable", {}).get("path")
-                )
-                expected_sha = (
-                    upgrade.get("sha256")
-                    if upgrade is not None
-                    else record.get("executable", {}).get("sha256")
-                )
-                if exe_now != expected_path or exe_now_sha != expected_sha:
-                    raise Unavailable("agy-runtime-changed")
             if (
                 not isinstance(expected, dict)
                 or exe_now != expected.get("path")
@@ -1566,7 +1491,7 @@ def frontend(intent_path):
                 effort=intent["effort"],
                 execution_mode=intent.get("execution_mode"),
                 deadline=intent["startup_deadline"],
-                expected_upgrade=upgrade,
+                verified_runtime=intent.get("verified_runtime"),
                 min_version=intent.get("runtime_min_version"),
             )
             if intent.get("reconcile_settings"):

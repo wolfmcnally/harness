@@ -21,6 +21,8 @@ Keep strict diagnostic operations non-starting. Explicit Codex allow_attach snap
 
 Temporary PTYs need a usable TERM even when launched from a headless service. Normalize absent/empty/dumb to xterm-256color; preserve other explicit values. Exact-remote API attachment must not force shared daemon feature settings: a daemon_auto_start override can open a restart/configuration menu. Never select those choices automatically.
 
+An ordinary vendor or adapter update does not revoke an already authorized session. Resume through the provider’s supported operation using the exact native session and approved workspace. Keep current executable integrity, explicit configured host policy, workspace trust and native authorization in force. Do not gate continuity on the session’s recorded vendor version, executable digest or adapter revision, or add a separate compatibility probe.
+
 ## Vendor behaviour the code depends on
 
 Measured on Claude Code 2.1.318 and Codex CLI 0.166.0, macOS, as of 2026-11-05. Each item was a real bug or near-miss; re-measure before changing the related code.

@@ -209,6 +209,26 @@ class AgyTests(unittest.TestCase):
         self.api = h._local_api_module()
         self.agy = self.api.core._agy_module()
         self.ns = self.agy.Namespace.selected()
+        signature = patch.object(
+            self.agy._core, "_codesign_provenance", side_effect=self.fixture_signature
+        )
+        signature.start()
+        self.addCleanup(signature.stop)
+
+    def fixture_signature(self, vendor, resolved, *, timeout=5.0):
+        self.assertEqual((vendor, resolved), ("agy", self.binary.resolve(strict=True)))
+        return {
+            "scheme": "macos-codesign-v1",
+            "identifier": "cli",
+            "team_id": "EQHXZ8M8AV",
+            "authorities": [
+                "Developer ID Application: Google LLC (EQHXZ8M8AV)",
+                "Developer ID Certification Authority",
+                "Apple Root CA",
+            ],
+            "cdhash": self.agy.file_sha256(resolved)[:40],
+            "hardened_runtime": True,
+        }
 
     def trust_request(self, **fields):
         return {
@@ -2972,7 +2992,7 @@ class AgyTests(unittest.TestCase):
                 {
                     "protocolVersion": 1,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "harness", "version": "0.1.2"},
+                    "clientInfo": {"name": "harness", "version": "0.1.3"},
                 },
                 "initialize must identify harness honestly with empty clientCapabilities",
             )
@@ -3605,742 +3625,137 @@ class AgyTests(unittest.TestCase):
         )
         self.assertEqual(self.agy.load(self.ns, live_sid)["cleanup"], "completed")
 
-    def test_clean_revival_accepts_pinned_predecessor_and_refuses_unknown_or_uncertain_runtime(
-        self,
-    ):
+    def test_clean_revival_uses_current_binary_with_independent_session_identity(self):
         self.trust_fixture()
-        record = self.agy.bootstrap(
-            self.ns,
-            str(self.cwd),
-            name="predecessor-fixture",
-            model="fixture-model",
-            effort="low",
-            execution_mode="auto",
-        )
-        sid = record["session_id"]
-        predecessor_source = "9eefc074dd627bab44caae1c7a89d6ebcbfd6021fe8bf106e6c5dd50feefd11f"
-        stopped = False
+        initial = self.agy.bootstrap(self.ns, str(self.cwd), execution_mode="auto")
+        sid = initial["session_id"]
         try:
-            first = self.request(sid, "deliver", prompt="READY", correlation="pred-before")
-            self.assertEqual(first["status"], "ok", first)
-            stop = self.request(sid, "stop")
-            self.assertEqual((stop["status"], stop["cleanup"]), ("ok", "ok"), stop)
-            stopped = True
+            before = self.request(sid, "deliver", prompt="FIRST", correlation="before-revival")
+            self.assertEqual(before["status"], "ok", before)
+            self.assertEqual(self.request(sid, "stop")["cleanup"], "ok")
+            saved = self.agy.load(self.ns, sid)
+            old_digest = saved["executable"]["sha256"]
+            saved["runtime_source"] = "0" * 64
+            saved["directory_identity"][0] += 1
+            saved["native"]["server"] = {"name": "Antigravity ACP Server", "version": "1.4.0"}
+            self.agy.save(self.ns, saved)
+            self.binary.write_text(
+                self.binary.read_text() + "\n# Fresh official runtime fixture.\n"
+            )
+            current_digest = self.agy.file_sha256(self.binary)
+            self.assertNotEqual(current_digest, old_digest)
 
-            raw_path = self.agy.record_path(self.ns, sid)
-            clean_closed = json.loads(raw_path.read_text())
-            old_dev, old_ino = clean_closed["directory_identity"]
-
-            # 1. Unknown/arbitrary runtime_source refuses fail-closed before spawn.
-            self.agy.write_private(raw_path, {**clean_closed, "runtime_source": "0" * 64})
-            with patch.object(
-                subprocess, "Popen", side_effect=AssertionError("unknown runtime spawned")
-            ):
-                unknown = self.request(sid, "deliver", prompt="READY", correlation="pred-unknown")
+            resumed = self.request(sid, "deliver", prompt="SECOND", correlation="after-revival")
+            self.assertEqual(resumed["status"], "ok", resumed)
+            self.assertEqual(resumed["data"]["lifecycle"]["resume"]["session_id"], sid)
+            current = self.agy.load(self.ns, sid)
+            self.assertEqual(current["executable"]["sha256"], current_digest)
+            self.assertEqual(current["required_mode"], "auto")
             self.assertEqual(
-                (unknown["status"], unknown["dispatch"], unknown["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
+                [item["correlation"] for item in current["attempts"]],
+                ["before-revival", "after-revival"],
             )
-
-            # 2. Changed executable digest refuses even from pinned predecessor.
-            self.agy.write_private(
-                raw_path,
-                {
-                    **clean_closed,
-                    "runtime_source": predecessor_source,
-                    "executable": {**clean_closed["executable"], "sha256": "1" * 64},
-                },
-            )
-            with patch.object(
-                subprocess, "Popen", side_effect=AssertionError("changed executable spawned")
-            ):
-                bad_exe = self.request(sid, "deliver", prompt="READY", correlation="pred-bad-exe")
-            self.assertEqual(
-                (bad_exe["status"], bad_exe["dispatch"], bad_exe["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 3. Uncertain settings refuse predecessor handoff.
-            self.agy.write_private(
-                raw_path,
-                {
-                    **clean_closed,
-                    "runtime_source": predecessor_source,
-                    "settings_uncertain": True,
-                },
-            )
-            with patch.object(
-                subprocess, "Popen", side_effect=AssertionError("uncertain settings spawned")
-            ):
-                uncertain_settings = self.request(
-                    sid, "deliver", prompt="READY", correlation="pred-uncertain-settings"
-                )
-            self.assertEqual(
-                (
-                    uncertain_settings["status"],
-                    uncertain_settings["dispatch"],
-                    uncertain_settings["reason"],
-                ),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 4. Pending/possible attempt refuses predecessor handoff.
-            self.agy.write_private(
-                raw_path,
-                {
-                    **clean_closed,
-                    "runtime_source": predecessor_source,
-                    "attempts": [
-                        *clean_closed["attempts"],
-                        {"correlation": "pending-attempt", "state": "possible"},
-                    ],
-                },
-            )
-            with patch.object(
-                subprocess, "Popen", side_effect=AssertionError("pending attempt spawned")
-            ):
-                pending = self.request(sid, "deliver", prompt="READY", correlation="pred-pending")
-            self.assertEqual(
-                (pending["status"], pending["dispatch"], pending["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 5. Unverified cleanup refuses predecessor handoff.
-            self.agy.write_private(
-                raw_path,
-                {
-                    **clean_closed,
-                    "runtime_source": predecessor_source,
-                    "frontend": "failed",
-                    "cleanup": "unverified",
-                },
-            )
-            with patch.object(
-                subprocess, "Popen", side_effect=AssertionError("unverified cleanup spawned")
-            ):
-                unverified = self.request(
-                    sid, "deliver", prompt="READY", correlation="pred-unverified"
-                )
-            self.assertEqual(
-                (unverified["status"], unverified["dispatch"], unverified["reason"]),
-                ("unavailable", "not_started", "agy-frontend-outcome-uncertain"),
-            )
-
-            # 6. Clean closed predecessor with renumbered device revives and updates runtime_source.
-            self.agy.write_private(
-                raw_path,
-                {
-                    **clean_closed,
-                    "runtime_source": predecessor_source,
-                    "directory_identity": [old_dev + 99, old_ino],
-                },
-            )
-            revived = self.request(sid, "deliver", prompt="READY", correlation="pred-revive")
-            stopped = False
-            self.assertEqual(revived["status"], "ok", revived)
-            self.assertEqual(revived["data"]["lifecycle"]["resume"]["outcome"], "confirmed")
-            self.assertEqual(revived["data"]["lifecycle"]["resume"]["session_id"], sid)
-            reloaded = self.agy.load(self.ns, sid)
-            self.assertEqual(reloaded["runtime_source"], self.agy.runtime_source())
-            self.assertEqual(reloaded["required_mode"], "auto")
-            self.assertEqual(len(reloaded.get("executable_history", [])), 1)
-            self.assertEqual(
-                reloaded["executable_history"][0]["runtime_source"], predecessor_source
-            )
-            stop_after = self.request(sid, "stop")
-            self.assertEqual((stop_after["status"], stop_after["cleanup"]), ("ok", "ok"))
-            stopped = True
         finally:
-            if not stopped:
-                self.request(sid, "stop")
+            self.request(sid, "stop")
 
     def test_qualified_vendor_executable_upgrade_and_negative_controls(self):
         self.trust_fixture()
-        shipped_source = "9da3e449df92d8c4cf3c4836418bdb0e687df3535c2c7181183b9e2f140e47ad"
-        v010_source = "3908a3e7f33b30c171e1b9ab403f3064ee18575cf9cec162453b51bb0c2b82d5"
-        old_script = FAKE.replace("#!PYTHON", "#!" + sys.executable).replace(
-            "'protocolVersion': 1,",
-            "'protocolVersion': 1, 'agentInfo': {'name': 'Antigravity ACP Server', 'version': '1.6.1'},",
-            1,
-        )
-        new_script = FAKE.replace("#!PYTHON", "#!" + sys.executable).replace(
-            "'protocolVersion': 1,",
-            "'protocolVersion': 1, 'agentInfo': {'name': 'Antigravity ACP Server', 'version': '1.6.2'},",
-            1,
-        )
-        self.binary.write_text(old_script)
-        self.binary.chmod(0o755)
-        old_sha = self.agy.file_sha256(self.binary)
-        exe_path = str(self.binary.resolve(strict=True))
-
-        def prov(cdhash, *, team_id="EQHXZ8M8AV", identifier="cli"):
-            return {
-                "scheme": "macos-codesign-v1",
-                "identifier": identifier,
-                "team_id": team_id,
-                "authorities": [
-                    f"Developer ID Application: Google LLC ({team_id})",
-                    "Developer ID Certification Authority",
-                    "Apple Root CA",
-                ],
-                "cdhash": cdhash,
-                "hardened_runtime": True,
-            }
-
-        old_prov = prov("24b9b8e10b598e447231db847cf039d4896ba272")
-        new_prov = prov("31d1cc7a7c3b064b93c1c8cca8db0f428cb8e5a9")
-        manifest_path = self.agy._core.qualified_runtimes_path()
-
-        def write_manifest(entries, *, mode=0o600):
-            manifest_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            manifest_path.parent.chmod(0o700)
-            payload = {
-                "schema": "harness.qualified-runtimes.v1",
-                "providers": {"agy": {"qualified_executables": entries}},
-            }
-            if manifest_path.is_symlink() or manifest_path.exists():
-                manifest_path.unlink()
-            manifest_path.write_text(json.dumps(payload), encoding="utf-8")
-            manifest_path.chmod(mode)
-
-        record = self.agy.bootstrap(
-            self.ns,
-            str(self.cwd),
-            name="upgrade-fixture",
-            model="fixture-model",
-            effort="low",
-            execution_mode="auto",
-        )
-        sid = record["session_id"]
-        stopped = False
+        initial = self.agy.bootstrap(self.ns, str(self.cwd), execution_mode="auto")
+        sid = initial["session_id"]
         try:
-            first = self.request(sid, "deliver", prompt="BEFORE-UPGRADE", correlation="upg-1")
-            self.assertEqual(first["status"], "ok", first)
-            stop = self.request(sid, "stop")
-            self.assertEqual((stop["status"], stop["cleanup"]), ("ok", "ok"), stop)
-            stopped = True
+            self.assertEqual(self.request(sid, "stop")["cleanup"], "ok")
+            saved = self.agy.load(self.ns, sid)
+            saved["native"]["server"] = {"name": "Antigravity ACP Server", "version": "1.6.1"}
+            self.agy.save(self.ns, saved)
+            old_path = saved["executable"]["path"]
+            original = self.binary.read_text()
 
-            raw_path = self.agy.record_path(self.ns, sid)
-            legacy_closed = json.loads(raw_path.read_text())
-            # Emulate exact legacy 6188ee4e6ff9 record shape: executable path/sha256 only,
-            # native.server Antigravity ACP Server 1.6.1, cleanup completed,
-            # settings_uncertain absent, and multiple completed attempts.
-            legacy_closed["executable"] = {"path": exe_path, "sha256": old_sha}
-            legacy_closed["runtime_source"] = shipped_source
-            legacy_closed.pop("settings_uncertain", None)
-            legacy_closed.pop("settings_pending_fields", None)
-            legacy_closed["attempts"] = [
-                {
-                    "kind": "deliver",
-                    "correlation": f"legacy-completed-{idx}",
-                    "prompt_sha256": "a" * 64,
-                    "native_boundary": None,
-                    "state": "completed",
-                    "request_id": idx + 1,
-                    "observed_at": legacy_closed["observed_at"],
-                    "generation": legacy_closed["nonce"],
-                }
-                for idx in range(7)
-            ]
-            legacy_closed["attempt_count"] = 7
-
-            # Replace binary in place at the exact same canonical path (1.6.1 -> 1.6.2).
-            self.binary.write_text(new_script)
-            self.binary.chmod(0o755)
-            new_sha = self.agy.file_sha256(self.binary)
-            self.assertNotEqual(old_sha, new_sha)
-
-            old_entry = {
-                "path": exe_path,
-                "sha256": old_sha,
-                "version": "1.6.1",
-                "server_name": "Antigravity ACP Server",
-                "provenance": old_prov,
-                "qualified_at": "2026-12-22T07:50:00+00:00",
-            }
-            new_entry = {
-                "path": exe_path,
-                "sha256": new_sha,
-                "version": "1.6.2",
-                "server_name": "Antigravity ACP Server",
-                "provenance": new_prov,
-                "qualified_at": "2026-12-22T07:50:00+00:00",
-            }
-
-            # 1. No manifest + legacy unattested record refuses BEFORE spawn or codesign (no self-bootstrap).
-            self.agy.write_private(raw_path, legacy_closed)
-            with (
-                patch.object(subprocess, "Popen", side_effect=AssertionError("unqualified spawn")),
-                patch.object(
-                    self.agy._core,
-                    "_codesign_provenance",
-                    side_effect=AssertionError("unqualified codesign"),
-                ),
-            ):
-                no_manifest = self.request(sid, "deliver", prompt="AFTER", correlation="upg-no-man")
-            self.assertEqual(
-                (no_manifest["status"], no_manifest["dispatch"], no_manifest["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 2. Same-cdhash byte swap (even with trusted predecessor in manifest) refuses before spawn.
-            write_manifest([old_entry])
-            with (
-                patch.object(subprocess, "Popen", side_effect=AssertionError("same-cdhash spawn")),
-                patch.object(self.agy._core, "_codesign_provenance", return_value=old_prov),
-            ):
-                same_cdhash = self.request(
-                    sid, "deliver", prompt="AFTER", correlation="upg-same-cdhash"
-                )
-            self.assertEqual(
-                (same_cdhash["status"], same_cdhash["dispatch"], same_cdhash["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 3. Unqualified old record digest (missing from manifest) refuses before probe.
-            write_manifest([new_entry])
-            with patch.object(subprocess, "Popen", side_effect=AssertionError("unqual old spawn")):
-                unqualified_old = self.request(
-                    sid, "deliver", prompt="AFTER", correlation="upg-unqual-old"
-                )
-            self.assertEqual(
-                (unqualified_old["status"], unqualified_old["dispatch"], unqualified_old["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 4. Unsafe manifest mode (0644) refuses fail-closed before spawn.
-            write_manifest([old_entry, new_entry], mode=0o644)
-            with patch.object(subprocess, "Popen", side_effect=AssertionError("unsafe manifest")):
-                unsafe_man = self.request(
-                    sid, "deliver", prompt="AFTER", correlation="upg-unsafe-man"
-                )
-            self.assertEqual(
-                (unsafe_man["status"], unsafe_man["dispatch"], unsafe_man["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 5. Anti-rollback: downgrade (1.6.2 -> 1.6.1) and same-version swap refuse before spawn.
-            for bad_label, bad_old_ver, bad_new_ver in (
-                ("downgrade", "1.6.2", "1.6.1"),
-                ("same-version", "1.6.1", "1.6.1"),
-            ):
-                with self.subTest(version_case=bad_label):
-                    self.agy.write_private(
-                        raw_path,
-                        {
-                            **legacy_closed,
-                            "native": {
-                                **legacy_closed["native"],
-                                "server": {
-                                    "name": "Antigravity ACP Server",
-                                    "version": bad_old_ver,
-                                },
-                            },
-                        },
-                    )
-                    write_manifest(
-                        [
-                            {**old_entry, "version": bad_old_ver},
-                            {**new_entry, "version": bad_new_ver},
-                        ]
-                    )
-                    with patch.object(
-                        subprocess, "Popen", side_effect=AssertionError(bad_label + " spawned")
-                    ):
-                        res = self.request(
-                            sid, "deliver", prompt="AFTER", correlation="upg-" + bad_label
-                        )
-                    self.assertEqual(
-                        (res["status"], res["dispatch"], res["reason"]),
-                        ("unavailable", "not_started", "agy-runtime-changed"),
-                    )
-
-            # 6. Live codesign failure (e.g. wrapper script / unsigned / wrong cdhash) refuses.
-            self.agy.write_private(raw_path, legacy_closed)
-            write_manifest([old_entry, new_entry])
-            with patch.object(
-                self.agy, "bootstrap", side_effect=AssertionError("unsigned spawned")
-            ):
-                # Real codesign on our fake Python script fails strict Mach-O verification!
-                unsigned = self.request(sid, "deliver", prompt="AFTER", correlation="upg-unsigned")
-            self.assertEqual(
-                (unsigned["status"], unsigned["dispatch"], unsigned["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 7. Unsupported host (non-macOS) refuses changed executable fail-closed.
-            with (
-                patch.object(self.agy._core.sys, "platform", "linux"),
-                patch.object(subprocess, "Popen", side_effect=AssertionError("linux spawned")),
-            ):
-                non_macos = self.request(sid, "deliver", prompt="AFTER", correlation="upg-linux")
-            self.assertEqual(
-                (non_macos["status"], non_macos["dispatch"], non_macos["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 8. Missing legacy native.server refuses fail-closed before spawn.
-            self.agy.write_private(
-                raw_path,
-                {**legacy_closed, "native": {**legacy_closed["native"], "server": None}},
-            )
-            with (
-                patch.object(self.agy._core, "_codesign_provenance", return_value=new_prov),
-                patch.object(subprocess, "Popen", side_effect=AssertionError("no server spawned")),
-            ):
-                no_server = self.request(
-                    sid, "deliver", prompt="AFTER", correlation="upg-no-server"
-                )
-            self.assertEqual(
-                (no_server["status"], no_server["dispatch"], no_server["reason"]),
-                ("unavailable", "not_started", "agy-runtime-changed"),
-            )
-
-            # 9. Dirty state (uncertain settings / possible attempt) refuses even with valid manifest.
-            for dirty_label, dirty_patch in (
-                ("uncertain-settings", {"settings_uncertain": True}),
-                (
-                    "possible-attempt",
-                    {
-                        "attempts": [
-                            *legacy_closed["attempts"],
-                            {"correlation": "pending-x", "state": "possible"},
-                        ]
-                    },
-                ),
-            ):
-                with self.subTest(dirty=dirty_label):
-                    self.agy.write_private(raw_path, {**legacy_closed, **dirty_patch})
-                    with (
-                        patch.object(self.agy._core, "_codesign_provenance", return_value=new_prov),
-                        patch.object(
-                            subprocess, "Popen", side_effect=AssertionError("dirty spawned")
-                        ),
-                    ):
-                        dirty_res = self.request(
-                            sid, "deliver", prompt="AFTER", correlation="upg-" + dirty_label
-                        )
-                    self.assertEqual(
-                        (dirty_res["status"], dirty_res["dispatch"], dirty_res["reason"]),
-                        ("unavailable", "not_started", "agy-runtime-changed"),
-                    )
-
-            # 10. ACP initialize version mismatch fails BEFORE session/resume with clean rollback.
-            bad_acp_script = FAKE.replace("#!PYTHON", "#!" + sys.executable).replace(
-                "'protocolVersion': 1,",
-                "'protocolVersion': 1, 'agentInfo': {'name': 'Antigravity ACP Server', 'version': '1.6.9'},",
-                1,
-            )
-            self.binary.write_text(bad_acp_script)
-            self.binary.chmod(0o755)
-            bad_acp_sha = self.agy.file_sha256(self.binary)
-            self.agy.write_private(raw_path, legacy_closed)
-            write_manifest([old_entry, {**new_entry, "sha256": bad_acp_sha}])
-            journal = self.home / "native.jsonl"
-            before_journal_lines = len(journal.read_text().splitlines())
-            with patch.object(self.agy._core, "_codesign_provenance", return_value=new_prov):
-                acp_mismatch = self.request(
-                    sid, "deliver", prompt="AFTER", correlation="upg-acp-mismatch"
-                )
-            self.assertEqual(
-                (acp_mismatch["status"], acp_mismatch["dispatch"], acp_mismatch["reason"]),
-                ("uncertain", "not_started", "agy-runtime-upgrade-unqualified"),
-            )
-            after_methods = [
-                json.loads(line).get("method")
-                for line in journal.read_text().splitlines()[before_journal_lines:]
-            ]
-            self.assertIn("initialize", after_methods)
-            self.assertNotIn("session/resume", after_methods)
-            failed_rec = self.agy.load(self.ns, sid)
-            self.assertEqual(failed_rec["cleanup"], "completed")
-            self.assertEqual(failed_rec["executable"]["sha256"], old_sha)
-            self.assertEqual(failed_rec["runtime_source"], shipped_source)
-            self.assertNotIn("executable_history", failed_rec)
-
-            # 10b. Real native interface failure on an authentic upgrade (missing resume capability)
-            # is reported directly by the requested operation with clean rollback and zero input.
-            broken_iface_script = (
-                FAKE.replace("#!PYTHON", "#!" + sys.executable)
-                .replace(
+            def native_script(version):
+                return original.replace(
                     "'protocolVersion': 1,",
-                    "'protocolVersion': 1, 'agentInfo': {'name': 'Antigravity ACP Server', 'version': '1.6.3'},",
+                    "'protocolVersion': 1, 'agentInfo': {'name': 'Antigravity ACP Server', "
+                    f"'version': '{version}'}},",
                     1,
                 )
-                .replace("'resume': {},", "", 1)
-            )
-            self.binary.write_text(broken_iface_script)
-            self.binary.chmod(0o755)
-            self.agy.write_private(raw_path, legacy_closed)
-            write_manifest([old_entry])
-            prov_163 = prov("42e2dd8b8d4c175c04d2d9ddb9ec10539dc9f6b0")
-            with patch.object(self.agy._core, "_codesign_provenance", return_value=prov_163):
-                iface_fail = self.request(
-                    sid, "deliver", prompt="AFTER", correlation="upg-iface-fail"
-                )
-            self.assertEqual(
-                (iface_fail["status"], iface_fail["dispatch"], iface_fail["reason"]),
-                ("uncertain", "not_started", "agy-resume-unavailable"),
-            )
-            iface_rec = self.agy.load(self.ns, sid)
-            self.assertEqual(iface_rec["cleanup"], "completed")
-            self.assertEqual(iface_rec["executable"]["sha256"], old_sha)
-            self.assertNotIn("executable_history", iface_rec)
 
-            # 11. Positive control: combined shipped 6188ee4e6ff9 + qualified 1.6.1 -> 1.6.2 upgrade.
-            self.binary.write_text(new_script)
-            self.binary.chmod(0o755)
-            self.agy.write_private(raw_path, legacy_closed)
-            write_manifest([old_entry, new_entry])
-            before_journal_lines = len(journal.read_text().splitlines())
-            with patch.object(self.agy._core, "_codesign_provenance", return_value=new_prov):
-                revived = self.request(
-                    sid, "deliver", prompt="AFTER-UPGRADE", correlation="upg-ok-shipped"
-                )
-            stopped = False
-            self.assertEqual(revived["status"], "ok", revived)
-            self.assertEqual(revived["data"]["lifecycle"]["resume"]["outcome"], "confirmed")
-            self.assertEqual(revived["data"]["lifecycle"]["resume"]["session_id"], sid)
-            reloaded = self.agy.load(self.ns, sid)
-            self.assertEqual(reloaded["runtime_source"], self.agy.runtime_source())
-            self.assertEqual(reloaded["executable"]["sha256"], new_sha)
-            self.assertEqual(reloaded["executable"]["version"], "1.6.2")
-            self.assertEqual(reloaded["executable"]["provenance"], new_prov)
-            self.assertEqual(reloaded["required_mode"], "auto")
-            self.assertEqual(len(reloaded["executable_history"]), 1)
-            self.assertEqual(
-                reloaded["executable_history"][0]["executable"],
-                {"path": exe_path, "sha256": old_sha},
-            )
-            self.assertEqual(reloaded["executable_history"][0]["runtime_source"], shipped_source)
-            # Confirm no old prompt was replayed on revival.
-            new_prompts = [
-                json.loads(line)["params"]["prompt"][0]["text"]
-                for line in journal.read_text().splitlines()[before_journal_lines:]
-                if json.loads(line).get("method") == "session/prompt"
-            ]
-            self.assertEqual(new_prompts, ["AFTER-UPGRADE"])
-            stop2 = self.request(sid, "stop")
-            self.assertEqual((stop2["status"], stop2["cleanup"]), ("ok", "ok"))
-            stopped = True
-
-            # 11b. Pinned host manifest must also refuse absent/invalid AGY binaries BEFORE spawn
-            # on creation, native listing (sessions), exact-digest resume, and adapter-only resume.
-            write_manifest([])
-            with patch.object(
-                subprocess, "Popen", side_effect=AssertionError("pinned empty manifest spawned agy")
-            ):
-                pinned_create = self.call(
-                    {
-                        "protocol": "harness.v1",
-                        "operation": "create",
-                        "target": {"vendor": "agy"},
-                        "cwd": str(self.cwd),
-                        "managed_directory": str(self.cwd),
-                        "model": "fixture-model",
-                        "effort": "low",
-                        "execution_mode": "auto",
-                        "name": "pinned-refuse",
-                        "prompt": "NEVER",
-                        "correlation": "upg-pinned-create",
-                    }
-                )
-                self.assertEqual(
-                    (pinned_create["status"], pinned_create["dispatch"], pinned_create["reason"]),
-                    ("unavailable", "not_started", "agy-runtime-changed"),
-                )
-                pinned_sessions = self.call(
-                    {
-                        "protocol": "harness.v1",
-                        "operation": "sessions",
-                        "target": {"vendor": "agy"},
-                    }
-                )
-                self.assertIn(
-                    "agy-runtime-changed",
-                    pinned_sessions["data"]["coverage_gaps"],
-                )
-                pinned_exact = self.request(
-                    sid, "deliver", prompt="NEVER", correlation="upg-pinned-exact"
-                )
-                self.assertEqual(
-                    (pinned_exact["status"], pinned_exact["dispatch"], pinned_exact["reason"]),
-                    ("unavailable", "not_started", "agy-runtime-changed"),
-                )
-                pinned_v010_snapshot = json.loads(raw_path.read_text())
+            def write_manifest(entries, mode=0o600):
+                manifest = self.agy._core.qualified_runtimes_path()
                 self.agy.write_private(
-                    raw_path, {**pinned_v010_snapshot, "runtime_source": v010_source}
+                    manifest,
+                    {
+                        "schema": "harness.qualified-runtimes.v1",
+                        "providers": {"agy": {"qualified_executables": entries}},
+                    },
                 )
-                pinned_adapter = self.request(
-                    sid, "deliver", prompt="NEVER", correlation="upg-pinned-adapter"
-                )
-                self.assertEqual(
-                    (
-                        pinned_adapter["status"],
-                        pinned_adapter["dispatch"],
-                        pinned_adapter["reason"],
-                    ),
-                    ("unavailable", "not_started", "agy-runtime-changed"),
-                )
-            self.agy.write_private(raw_path, pinned_v010_snapshot)
-            write_manifest([old_entry, new_entry])
+                manifest.chmod(mode)
 
-            # 11c. Second same-ID operation after upgrade (settings_update + deliver):
-            # uses exact-match path with pinned manifest verified without duplicating history or replaying input.
-            before_second_lines = len(journal.read_text().splitlines())
-            with patch.object(self.agy._core, "_codesign_provenance", return_value=new_prov):
-                second_settings = self.request(sid, "settings_update", effort="medium")
-                stopped = False
-                self.assertEqual(second_settings["status"], "ok", second_settings)
-                second_deliver = self.request(
-                    sid, "deliver", prompt="SECOND-SAME-ID", correlation="upg-ok-second"
-                )
-            self.assertEqual(second_deliver["status"], "ok", second_deliver)
-            reloaded_second = self.agy.load(self.ns, sid)
-            self.assertEqual(reloaded_second["selected_settings"]["effort"], "medium")
-            self.assertEqual(reloaded_second["required_mode"], "auto")
-            self.assertEqual(len(reloaded_second["executable_history"]), 1)
-            second_prompts = [
-                json.loads(line)["params"]["prompt"][0]["text"]
-                for line in journal.read_text().splitlines()[before_second_lines:]
-                if json.loads(line).get("method") == "session/prompt"
-            ]
-            self.assertEqual(second_prompts, ["SECOND-SAME-ID"])
-            stop2b = self.request(sid, "stop")
-            self.assertEqual((stop2b["status"], stop2b["cleanup"]), ("ok", "ok"))
-            stopped = True
+            self.binary.write_text(native_script("1.6.3"))
+            entry = {
+                "path": old_path,
+                "sha256": self.agy.file_sha256(self.binary),
+                "server_name": "Antigravity ACP Server",
+                "version": "1.6.3",
+                "provenance": self.fixture_signature("agy", self.binary),
+            }
+            for label, entries, mode in (
+                ("empty", [], 0o600),
+                ("foreign-path", [{**entry, "path": str(self.root / "other-agy")}], 0o600),
+                ("unsafe", [entry], 0o644),
+            ):
+                with self.subTest(label=label):
+                    write_manifest(entries, mode)
+                    with patch.object(
+                        subprocess, "Popen", side_effect=AssertionError("untrusted spawn")
+                    ):
+                        refusal = self.request(sid, "deliver", prompt="BLOCKED", correlation=label)
+                    self.assertEqual(
+                        (refusal["status"], refusal["dispatch"], refusal["reason"]),
+                        ("unavailable", "not_started", "agy-runtime-changed"),
+                    )
 
-            # 11d. Ordinary routine vendor patch (1.6.2 -> 1.6.3) WITHOUT any manual manifest entry:
-            # manifest still holds only [1.6.1, 1.6.2]; authentic signed 1.6.3 resumes seamlessly.
-            script_163 = FAKE.replace("#!PYTHON", "#!" + sys.executable).replace(
-                "'protocolVersion': 1,",
-                "'protocolVersion': 1, 'agentInfo': {'name': 'Antigravity ACP Server', 'version': '1.6.3'},",
-                1,
-            )
-            self.binary.write_text(script_163)
-            self.binary.chmod(0o755)
-            sha_163 = self.agy.file_sha256(self.binary)
-            before_163_lines = len(journal.read_text().splitlines())
-            with patch.object(self.agy._core, "_codesign_provenance", return_value=prov_163):
-                revived_163 = self.request(
-                    sid, "deliver", prompt="AUTO-PATCH-163", correlation="upg-auto-163"
-                )
-            stopped = False
-            self.assertEqual(revived_163["status"], "ok", revived_163)
-            reloaded_163 = self.agy.load(self.ns, sid)
-            self.assertEqual(reloaded_163["executable"]["sha256"], sha_163)
-            self.assertEqual(reloaded_163["executable"]["version"], "1.6.3")
-            self.assertEqual(reloaded_163["executable"]["provenance"], prov_163)
-            self.assertEqual(reloaded_163["required_mode"], "auto")
-            self.assertEqual(len(reloaded_163["executable_history"]), 2)
-            prompts_163 = [
-                json.loads(line)["params"]["prompt"][0]["text"]
-                for line in journal.read_text().splitlines()[before_163_lines:]
-                if json.loads(line).get("method") == "session/prompt"
-            ]
-            self.assertEqual(prompts_163, ["AUTO-PATCH-163"])
-            stop_163 = self.request(sid, "stop")
-            self.assertEqual((stop_163["status"], stop_163["cleanup"]), ("ok", "ok"))
-            stopped = True
-
-            # Second same-session operation on the unpinned authentic 1.6.3 binary (manifest
-            # still holds only [1.6.1, 1.6.2]): resumes cleanly without new manual pinning or
-            # duplicating executable_history.
-            before_163_second = len(journal.read_text().splitlines())
-            with patch.object(self.agy._core, "_codesign_provenance", return_value=prov_163):
-                second_163_settings = self.request(sid, "settings_update", effort="low")
-                stopped = False
-                self.assertEqual(second_163_settings["status"], "ok", second_163_settings)
-                second_163_deliver = self.request(
-                    sid, "deliver", prompt="AUTO-PATCH-163-SECOND", correlation="upg-auto-163-2"
-                )
-            self.assertEqual(second_163_deliver["status"], "ok", second_163_deliver)
-            reloaded_163_second = self.agy.load(self.ns, sid)
-            self.assertEqual(reloaded_163_second["selected_settings"]["effort"], "low")
-            self.assertEqual(reloaded_163_second["required_mode"], "auto")
-            self.assertEqual(reloaded_163_second["executable"]["version"], "1.6.3")
-            self.assertEqual(len(reloaded_163_second["executable_history"]), 2)
-            prompts_163_second = [
-                json.loads(line)["params"]["prompt"][0]["text"]
-                for line in journal.read_text().splitlines()[before_163_second:]
-                if json.loads(line).get("method") == "session/prompt"
-            ]
-            self.assertEqual(prompts_163_second, ["AUTO-PATCH-163-SECOND"])
-            stop_163_second = self.request(sid, "stop")
-            self.assertEqual((stop_163_second["status"], stop_163_second["cleanup"]), ("ok", "ok"))
-            stopped = True
-
-            # 11e. Anti-rollback on unlisted/pinned downgrade (1.6.3 -> 1.6.2) refuses before resume.
-            self.binary.write_text(new_script)
-            self.binary.chmod(0o755)
-            with patch.object(self.agy._core, "_codesign_provenance", return_value=new_prov):
-                rollback_refused = self.request(
-                    sid, "deliver", prompt="NEVER-ROLLBACK", correlation="upg-rollback-163-162"
-                )
+            write_manifest([entry])
+            with patch.object(
+                self.agy._core,
+                "_codesign_provenance",
+                side_effect=self.agy._core.Unavailable("executable-signature-unverified"),
+            ):
+                refusal = self.request(sid, "deliver", prompt="BLOCKED", correlation="unsigned")
             self.assertEqual(
-                (
-                    rollback_refused["status"],
-                    rollback_refused["dispatch"],
-                    rollback_refused["reason"],
-                ),
+                (refusal["status"], refusal["dispatch"], refusal["reason"]),
                 ("unavailable", "not_started", "agy-runtime-changed"),
             )
-            self.assertEqual(self.agy.load(self.ns, sid)["executable"]["version"], "1.6.3")
 
-            # 11f. Routine vendor patch (1.6.3 -> 1.6.4) with NO manifest at all, anchored by
-            # the session record's own verified embedded provenance (trusted predecessor).
-            manifest_path.unlink()
-            script_164 = FAKE.replace("#!PYTHON", "#!" + sys.executable).replace(
-                "'protocolVersion': 1,",
-                "'protocolVersion': 1, 'agentInfo': {'name': 'Antigravity ACP Server', 'version': '1.6.4'},",
-                1,
+            # This is the host's live admission policy, independent of the saved 1.6.1 metadata.
+            self.binary.write_text(native_script("1.6.2"))
+            write_manifest(
+                [
+                    {
+                        **entry,
+                        "sha256": self.agy.file_sha256(self.binary),
+                        "provenance": self.fixture_signature("agy", self.binary),
+                    }
+                ]
             )
-            prov_164 = prov("53f3ee9c9e5d286d15e3e0eec0fd21640ed007c1")
-            self.binary.write_text(script_164)
-            self.binary.chmod(0o755)
-            sha_164 = self.agy.file_sha256(self.binary)
-            with patch.object(self.agy._core, "_codesign_provenance", return_value=prov_164):
-                revived_164 = self.request(
-                    sid, "deliver", prompt="AUTO-PATCH-164", correlation="upg-auto-164"
-                )
-            stopped = False
-            self.assertEqual(revived_164["status"], "ok", revived_164)
-            self.assertEqual(self.agy.load(self.ns, sid)["executable"]["sha256"], sha_164)
-            self.assertEqual(self.agy.load(self.ns, sid)["executable"]["version"], "1.6.4")
-            stop_164 = self.request(sid, "stop")
-            self.assertEqual((stop_164["status"], stop_164["cleanup"]), ("ok", "ok"))
-            stopped = True
+            mismatch = self.request(sid, "deliver", prompt="BLOCKED", correlation="current-pin")
+            self.assertEqual(
+                (mismatch["dispatch"], mismatch["reason"]),
+                ("not_started", "agy-runtime-upgrade-unqualified"),
+            )
+            rejected = self.agy.load(self.ns, sid)
+            self.assertEqual(rejected["cleanup"], "completed")
+            self.assertEqual(rejected["executable"], saved["executable"])
 
-            # 12. Positive controls: pinned predecessor adapter (74ad7a5c...) and v0.1.0 adapter-only resumes.
-            prior_adapter_source = (
-                "74ad7a5c0e0c7a4db8e223422234d783a941cce112b51aae4b90e06a70b633b0"
-            )
-            for prior_label, prior_src in (
-                ("pinned-predecessor", prior_adapter_source),
-                ("v010", v010_source),
-            ):
-                with self.subTest(prior_adapter=prior_label):
-                    snap = json.loads(raw_path.read_text())
-                    self.agy.write_private(raw_path, {**snap, "runtime_source": prior_src})
-                    adapter_revived = self.request(
-                        sid,
-                        "deliver",
-                        prompt=f"ADAPTER-{prior_label}",
-                        correlation=f"upg-ok-{prior_label}",
-                    )
-                    stopped = False
-                    self.assertEqual(adapter_revived["status"], "ok", adapter_revived)
-                    reloaded_a = self.agy.load(self.ns, sid)
-                    self.assertEqual(reloaded_a["runtime_source"], self.agy.runtime_source())
-                    self.assertEqual(
-                        reloaded_a["executable_history"][-1]["runtime_source"], prior_src
-                    )
-                    stop_a = self.request(sid, "stop")
-                    self.assertEqual((stop_a["status"], stop_a["cleanup"]), ("ok", "ok"))
-                    stopped = True
+            # Current exact pin permits the normal operation even when the old digest is unlisted.
+            self.binary.write_text(native_script("1.6.3"))
+            write_manifest([entry])
+            current = self.request(sid, "deliver", prompt="CURRENT", correlation="current-ok")
+            self.assertEqual(current["status"], "ok", current)
+            self.assertEqual(current["data"]["lifecycle"]["resume"]["session_id"], sid)
+            record = self.agy.load(self.ns, sid)
+            self.assertEqual(record["executable"]["version"], "1.6.3")
+            self.assertEqual(record["required_mode"], "auto")
         finally:
-            if not stopped:
-                self.request(sid, "stop")
+            self.request(sid, "stop")
 
 
 if __name__ == "__main__":

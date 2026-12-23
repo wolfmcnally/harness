@@ -99,6 +99,15 @@
       "with": ""
     }
   },
+  "pytest:project/tests/test_agy.py::AgyTests::test_clean_revival_uses_current_binary_with_independent_session_identity": {
+    "defect": "Require the recorded executable digest for session continuity.",
+    "expect": "agy-runtime-changed",
+    "plant": {
+      "path": "project/harness_agy.py",
+      "replace": "    if not isinstance(recorded, dict) or recorded.get(\"path\") != exe:\n",
+      "with": "    if (not isinstance(recorded, dict) or recorded.get(\"path\") != exe\n            or recorded.get(\"sha256\") != file_sha256(exe)):\n"
+    }
+  },
   "pytest:project/tests/test_agy.py::AgyTests::test_cli_forwards_agy_controls_and_prints_requested_native_tail": {
     "command": "./bin/test -n 0 project/tests/test_agy.py::AgyTests::test_cli_forwards_agy_controls_and_prints_requested_native_tail",
     "defect": "Print every native line despite the operator-requested terminal log limit.",
@@ -472,12 +481,12 @@
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_qualified_vendor_executable_upgrade_and_negative_controls": {
-    "defect": "Skip pre-resume ACP upgrade qualification check so a version-mismatched ACP server proceeds to session/resume",
+    "defect": "Ignore the explicitly pinned current ACP version.",
     "expect": "agy-runtime-upgrade-unqualified",
     "plant": {
       "path": "project/harness_agy_acp.py",
-      "replace": "                raise Unavailable(\"agy-runtime-upgrade-unqualified\")",
-      "with": "                pass"
+      "replace": "        if expected_version is not None and observed_version != expected_version:\n            raise Unavailable(\"agy-runtime-upgrade-unqualified\")\n",
+      "with": "        if expected_version is not None and observed_version != expected_version:\n            pass\n"
     }
   },
   "pytest:project/tests/test_agy.py::AgyTests::test_reconcile_binds_failed_resume_cleanup_to_the_pre_input_delivery": {

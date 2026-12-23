@@ -166,3 +166,5 @@ Official sources were retrieved 2026-11-07. Local results above are version-boun
 - [Codex app-server reference](https://learn.chatgpt.com/docs/app-server) — initialization, lifecycle and asynchronous observation. Installed generated schemas and actual native responses remain decisive for experimental settings and background-terminal support.
 - [Codex 0.167.0 protocol source](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/protocol/src/protocol.rs) — recent/cumulative usage and context-window arithmetic.
 - [Harness API specification](../project/API.md) — existing product boundary; this brief does not modify it. Exact native identity, existing permissions, single-writer custody and no replay remain constraints throughout this research.
+
+For retained sessions, qualify the same native ID through the installed legitimate runtime and the existing workspace and authorization controls. A routine vendor or adapter update does not itself invalidate the session. Exercise the native resume operation, keeping explicit host runtime policy and executable integrity separate from historical version metadata.

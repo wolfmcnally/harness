@@ -573,7 +573,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.1.2"},
+                "clientInfo": {"name": "harness", "version": "0.1.3"},
             },
             15,
         )
@@ -618,17 +618,17 @@ class ACP:
         effort=None,
         execution_mode=None,
         deadline=None,
-        expected_upgrade=None,
+        verified_runtime=None,
         min_version=None,
     ):
         self.setup_deadline = deadline
         initialized = self.initialize()
-        if expected_upgrade is not None:
+        if verified_runtime is not None and verified_runtime.get("server_name") is not None:
             self._verify_server_progression(
                 initialized,
-                server_name=expected_upgrade.get("server_name"),
-                prior_version=expected_upgrade.get("prior_version"),
-                expected_version=expected_upgrade.get("version"),
+                server_name=verified_runtime["server_name"],
+                prior_version=verified_runtime.get("min_version"),
+                expected_version=verified_runtime.get("version"),
             )
         elif min_version is not None:
             self._verify_server_progression(
