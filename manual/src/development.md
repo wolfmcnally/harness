@@ -108,11 +108,11 @@ Seed the host's trusted predecessor entry in `qualified_executables` (and preser
 
 ## Ordinary public source releases
 
-Operator direction, 2026-12-23. Bug fixes for Harness and Folded are delivered as versioned, signed GitHub source releases in their existing public repositories. A qualified release designated as standard procedure carries the operator's standing authorization for its version bump, ordinary signed tag, non-force publication and release entry. The release owner keeps the exact-candidate gates, verifies the signed tag and the published source, and honors any applicable platform or signing confirmation. This authorization covers the existing repositories and release channel. Changes to publication scope, access, or deployment require their own authority.
+Operator direction, 2026-12-23. Harness bug fixes are delivered as versioned, signed GitHub source releases in the existing public repository. A qualified release designated as standard procedure carries the operator's standing authorization for its version bump, ordinary signed tag, non-force publication and release entry. The release owner keeps the exact-candidate gates, verifies the signed tag and the published source, and honors any applicable platform or signing confirmation. Changes to publication scope, access, or deployment require their own authority.
 
 Build and qualify the exact release candidate, then dogfood that artifact in ordinary use before publishing its tag or release. Use the approved rollout procedure and existing permissions. For a native transport change, verify an actual delivery, same-session wake or resume, and a reply with synthetic data in a designated test session. Keep the installed version, artifact identity, and observed results with the release evidence. Publish the same qualified source and verify it against the dogfooded candidate.
 
-When Harness changes, dogfood its candidate before publishing the signed Harness release. Folded then pins that exact published Harness tag and commit, receives its own version bump of at least a patch, and passes its gates and dogfoods its exact pinned candidate before publication. Historical delivery recovery follows its own controls.
+Publish the dogfooded Harness release before a downstream release pins the new Harness tag and commit. Historical delivery recovery follows its own controls.
 
 ## Troubleshooting
 
