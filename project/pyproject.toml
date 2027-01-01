@@ -1,7 +1,7 @@
 [project]
 name = "harness"
-version = "0.2.4"
-description = "Local native-session CLI and harness.v1 automation for Claude Code, OpenAI Codex, and Antigravity."
+version = "0.3.0"
+description = "Local native-session CLI and harness.v1 automation for Claude Code, OpenAI Codex, Antigravity, and Grok Build."
 requires-python = ">=3.11"
 classifiers = ["Private :: Do Not Upload"]
 dependencies = ["pexpect==4.9.0", "ptyprocess==0.7.0", "pyte==0.8.2", "wcwidth==0.2.13", "coolname==5.0.0"]

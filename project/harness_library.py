@@ -34,7 +34,7 @@ __all__ = (
     "resolve_scope",
 )
 
-_PROVIDERS = frozenset({"claude", "codex", "agy"})
+_PROVIDERS = frozenset({"claude", "codex", "agy", "grok"})
 _SESSION_ACTIONS = frozenset(
     {
         "attach",
@@ -132,7 +132,9 @@ def create_worker(
 ) -> dict[str, Any]:
     """Create a new worker through the shared creation and receipt core."""
     if provider not in _PROVIDERS:
-        raise HarnessError("new requires claude, codex or agy immediately after the subcommand")
+        raise HarnessError(
+            "new requires claude, codex, agy or grok immediately after the subcommand"
+        )
     for flag, value in (("model", model), ("effort", effort)):
         if not _runtime.check_setting(value):
             raise HarnessError(f"--{flag} requires an explicit nonempty value")
@@ -195,7 +197,7 @@ def resolve_scope(
     normalized = operation.replace("-", "_")
     if provider is not None and provider not in _PROVIDERS:
         raise HarnessError(f"unsupported provider: {provider!r}")
-    if provider in {"claude", "agy"} and endpoint is not None:
+    if provider in {"claude", "agy", "grok"} and endpoint is not None:
         raise HarnessError("--endpoint restricts the target to codex")
     with _isolated_operation(reset=True):
         api = _api()
@@ -295,7 +297,7 @@ def act_on_session(
         raise HarnessError(f"unsupported session action: {action!r}")
     if provider is not None and provider not in _PROVIDERS:
         raise HarnessError(f"unsupported provider: {provider!r}")
-    if provider in {"claude", "agy"} and endpoint is not None:
+    if provider in {"claude", "agy", "grok"} and endpoint is not None:
         raise HarnessError("--endpoint restricts the target to codex")
     canonical_id = _runtime.sid(session_id)
     # Validate independent fields before any discovery subprocess.
@@ -359,27 +361,29 @@ def act_on_session(
             _runtime, canonical_id, provider, endpoint, budget=budget, action=action
         )
         vendor = binding["vendor"]
-        if action in {"cancel", "permission"} and vendor != "agy":
+        if action in {"cancel", "permission"} and vendor not in {"agy", "grok"}:
             raise HarnessError(f"{action} is unavailable for this provider")
-        if vendor == "agy":
+        if vendor in {"agy", "grok"}:
             if action == "attach":
+                acp_mod = api.core._agy_module() if vendor == "agy" else api.core._grok_module()
                 try:
-                    api.core._agy_module().attach_session(canonical_id, budget)
-                except api.core._agy_module().Unavailable as exc:
+                    acp_mod.attach_session(canonical_id, budget)
+                except acp_mod.Unavailable as exc:
                     raise HarnessError(str(exc)) from None
                 return {"vendor": vendor, "session_id": canonical_id}
             if action == "permission":
+                acp_mod = api.core._agy_module() if vendor == "agy" else api.core._grok_module()
                 try:
-                    resolved = api.core._agy_module().resolve_permission_tty(canonical_id, budget)
-                except api.core._agy_module().Unavailable as exc:
+                    resolved = acp_mod.resolve_permission_tty(canonical_id, budget)
+                except acp_mod.Unavailable as exc:
                     raise HarnessError(str(exc)) from None
                 return {"vendor": vendor, "session_id": canonical_id, "result": resolved}
             if action == "compact-status" and (turn_id is not None or item_id is not None):
                 raise HarnessError(
-                    "agy compact-status requires --boundary-id; turn/item IDs are Codex-only"
+                    f"{vendor} compact-status requires --boundary-id; turn/item IDs are Codex-only"
                 )
             if action == "snapshot":
-                raise HarnessError("agy terminal snapshot is unavailable")
+                raise HarnessError(f"{vendor} terminal snapshot is unavailable")
             operation = {
                 "steer": "deliver",
                 "log": "trace",
@@ -410,7 +414,9 @@ def act_on_session(
             if action == "compact-status":
                 request["compaction"] = {"boundary_id": boundary_id}
             if action == "steer":
-                maximum = api.AGY_DELIVERY_TIMEOUT
+                maximum = (
+                    api.GROK_DELIVERY_TIMEOUT if vendor == "grok" else api.AGY_DELIVERY_TIMEOUT
+                )
                 if timeout_seconds is None:
                     # Discovery already consumed part of the original operation budget.
                     budget.deadline += maximum - timeout

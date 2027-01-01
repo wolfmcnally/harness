@@ -106,6 +106,7 @@ RELEASE_SOURCES = {
     "claude": "https://api.github.com/repos/anthropics/claude-code/releases/latest",
     "codex": "https://api.github.com/repos/openai/codex/releases/latest",
     "agy": "https://antigravity.google/api/releases.json",
+    "grok": "https://x.ai/cli/stable",
 }
 
 
@@ -152,6 +153,30 @@ def _agy_call(name, *args, **kwargs):
     try:
         return getattr(agy, name)(*args, **kwargs)
     except agy.Unavailable as exc:
+        raise Unavailable(str(exc)) from None
+
+
+def _grok_module():
+    name = "_harness_grok"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).with_name("harness_grok.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            del sys.modules[name]
+            raise
+    return sys.modules[name]
+
+
+def _grok_call(name, *args, **kwargs):
+    grok = _grok_module()
+    try:
+        return getattr(grok, name)(*args, **kwargs)
+    except grok.Unavailable as exc:
         raise Unavailable(str(exc)) from None
 
 
@@ -533,6 +558,7 @@ _TYPED_TERMINAL_ERRORS = frozenset(
         "native-terminal-exited",
         "runtime-not-qualified",
         "agy-runtime-changed",
+        "grok-runtime-changed",
     }
 )
 
@@ -593,6 +619,18 @@ PROVIDER_EXECUTABLE_SPECS = {
             "Apple Root CA",
         ),
         "version_re": re.compile(r"^(?:codex-cli\s+)?(\d+)\.(\d+)\.(\d+)$"),
+    },
+    "grok": {
+        "team_id": "5Y6N3AJ54S",
+        "identifier": "xai-grok-pager",
+        "authorities": (
+            "Developer ID Application: X.AI Corporation (5Y6N3AJ54S)",
+            "Developer ID Certification Authority",
+            "Apple Root CA",
+        ),
+        "version_re": re.compile(
+            r"^(?:grok\s+)?(\d+)\.(\d+)\.(\d+)(?:\s+\([0-9a-f]+\))?(?:\s+\[[^\]]+\])?$"
+        ),
     },
 }
 
@@ -1058,11 +1096,11 @@ def _versioned_anchor_root(path_str):
 
 
 def _replacement_location_matches(vendor, prior_paths, candidate_resolved):
-    """Require same canonical path (agy) or same owned versioned root (claude/codex)."""
+    """Require same canonical path (agy/grok) or same owned versioned root (claude/codex)."""
     cand_str = str(candidate_resolved)
     if cand_str in prior_paths:
         return True
-    if vendor == "agy":
+    if vendor in {"agy", "grok"}:
         return False
     for prior in prior_paths:
         anchor = _versioned_anchor_root(prior)
@@ -1137,7 +1175,7 @@ def require_qualified_runtime_if_pinned(vendor, path, *, manifest_path=None, tim
     that passes live strict codesign, full-file Mach-O integrity, distinct cdhash,
     and anti-rollback checks without speculative probes.
     """
-    reason = "agy-runtime-changed" if vendor == "agy" else "runtime-not-qualified"
+    reason = f"{vendor}-runtime-changed" if vendor in {"agy", "grok"} else "runtime-not-qualified"
     try:
         indexed = load_qualified_runtimes(vendor, manifest_path=manifest_path)
     except Unavailable:

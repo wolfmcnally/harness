@@ -747,21 +747,21 @@ def _cli_storage(h, vendor, sid, budget):
 
 
 def _cli_provider_target(h, vendor, sid, endpoint, budget, *, saved_action=None):
-    if vendor == "agy":
-        agy = _core._agy_module()
-        namespace = agy.Namespace.selected()
+    if vendor in {"agy", "grok"}:
+        mod = _core._agy_module() if vendor == "agy" else _core._grok_module()
+        namespace = mod.Namespace.selected()
         try:
-            row = agy.load(namespace, sid)
+            row = mod.load(namespace, sid)
         except FileNotFoundError:
             return None
-        except agy.Unavailable as exc:
+        except mod.Unavailable as exc:
             raise _core.Unavailable(str(exc)) from None
         return {
-            "vendor": "agy",
+            "vendor": vendor,
             "session_id": sid,
             "namespace": str(namespace.config),
             "cwd": row["cwd"],
-            "path": str(agy.record_path(namespace, sid)),
+            "path": str(mod.record_path(namespace, sid)),
             "endpoint": None,
             "state": row["frontend"],
             "executable": row["executable"]["path"],
@@ -884,10 +884,10 @@ def resolve_cli_target(h, sid, vendor=None, endpoint=None, *, budget=None, actio
     """Private CLI inference. Wire targets remain explicit and unchanged."""
     budget = budget or _core.Budget(25)
     try:
-        if h.sid(sid) != sid or vendor not in (None, "claude", "codex", "agy"):
+        if h.sid(sid) != sid or vendor not in (None, "claude", "codex", "agy", "grok"):
             raise ValueError("session-target")
         if endpoint is not None:
-            if vendor in {"claude", "agy"}:
+            if vendor in {"claude", "agy", "grok"}:
                 raise ValueError("endpoint-with-claude")
             proxy = _core._proxy_module()
             try:
@@ -1313,6 +1313,9 @@ def _sessions(request, h, budget, result):
     vendor = request["target"]["vendor"]
     if vendor == "agy":
         _core._agy_call("handle", _core._agy_api(), h, request, result, budget)
+        return
+    if vendor == "grok":
+        _core._grok_call("handle", _core._agy_api(), h, request, result, budget)
         return
     key = request.get("sort", "updated_at")
     descending = request.get("descending", False)

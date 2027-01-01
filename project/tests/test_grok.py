@@ -1,0 +1,768 @@
+"""Offline tests for the Grok Build (`grok`) ACP provider, trust store, and Fenric bridge."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+import tempfile
+import time
+import tomllib
+import unittest
+from unittest.mock import patch
+import urllib.parse
+
+PROJECT = Path(__file__).resolve().parents[1]
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+
+import harness_api as api
+import harness_core as core
+import harness_grok as grok
+import harness_runtime as h
+
+
+FAKE_GROK = r"""#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+import urllib.parse
+import uuid
+
+argv = sys.argv[1:]
+grok_home = Path(os.environ.get("GROK_HOME", str(Path.home() / ".grok")))
+grok_home.mkdir(parents=True, exist_ok=True)
+(grok_home / "argv.json").write_text(json.dumps(argv))
+
+if argv == ["--version"]:
+    print("grok 1.0.122 (6601fc1d2a9d) [stable]")
+    raise SystemExit(0)
+
+if argv == ["update", "--help"]:
+    print("Usage: grok update [OPTIONS]\nUpdate Grok CLI to the latest version.")
+    raise SystemExit(0)
+
+if argv != ["agent", "--no-leader", "stdio"]:
+    sys.exit(2)
+
+journal_path = grok_home / "native.jsonl"
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+def session_dir(cwd, sid):
+    encoded = urllib.parse.quote(cwd, safe="-_.~")
+    d = grok_home / "sessions" / encoded / sid
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+def config_options(model, effort):
+    return [
+        {
+            "id": "model",
+            "category": "model",
+            "currentValue": model,
+            "options": [
+                {"value": "grok-4.7", "name": "Grok 4.7"},
+                {"value": "grok-4.6", "name": "Grok 4.6"},
+            ],
+        },
+        {
+            "id": "reasoning_effort",
+            "category": "thought_level",
+            "currentValue": effort,
+            "options": [
+                {"value": "low", "name": "Low"},
+                {"value": "medium", "name": "Medium"},
+                {"value": "high", "name": "High"},
+                {"value": "xhigh", "name": "Extra High"},
+            ],
+        },
+    ]
+
+state_file = grok_home / "mock_sessions.json"
+def load_state():
+    if state_file.exists():
+        return json.loads(state_file.read_text())
+    return {}
+
+def save_state(st):
+    state_file.write_text(json.dumps(st))
+
+current_sid = None
+current_cwd = None
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    with journal_path.open("a") as j:
+        j.write(json.dumps(msg) + "\n")
+    method = msg.get("method")
+    req_id = msg.get("id")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "loadSession": True,
+                    "sessionCapabilities": {"list": {}, "resume": {}, "close": {}},
+                },
+                "_meta": {
+                    "agentVersion": "1.0.122",
+                    "availableCommands": [
+                        {"name": "compact", "description": "Compact context"},
+                        {"name": "context", "description": "Show context"},
+                    ],
+                },
+            },
+        })
+    elif method == "session/new":
+        sid = str(uuid.uuid4())
+        cwd = params["cwd"]
+        current_sid, current_cwd = sid, cwd
+        st = load_state()
+        st[sid] = {
+            "cwd": cwd,
+            "model": "grok-4.7",
+            "effort": "high",
+            "title": None,
+            "compactions": 0,
+            "turns": 0,
+        }
+        save_state(st)
+        sdir = session_dir(cwd, sid)
+        (sdir / "summary.json").write_text(json.dumps({
+            "info": {"id": sid, "cwd": cwd},
+            "current_model_id": "grok-4.7",
+            "reasoning_effort": "high",
+            "generated_title": None,
+            "updated_at": "2027-01-01T12:00:00Z",
+        }))
+        (sdir / "signals.json").write_text(json.dumps({
+            "contextTokensUsed": 1200,
+            "contextWindowTokens": 500000,
+            "compactionCount": 0,
+            "turnCount": 0,
+        }))
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "sessionId": sid,
+                "modes": None,
+                "configOptions": config_options("grok-4.7", "high"),
+            },
+        })
+    elif method == "session/resume":
+        sid = params["sessionId"]
+        cwd = params["cwd"]
+        current_sid, current_cwd = sid, cwd
+        st = load_state()
+        row = st.get(sid)
+        if row is None:
+            send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": "unknown"}})
+            continue
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "sessionId": sid,
+                "modes": None,
+                "configOptions": config_options(row["model"], row["effort"]),
+            },
+        })
+    elif method == "session/list":
+        st = load_state()
+        rows = [
+            {
+                "sessionId": sid,
+                "cwd": row["cwd"],
+                "title": row["title"],
+                "updatedAt": "2027-01-01T12:00:00Z",
+            }
+            for sid, row in st.items()
+        ]
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"sessions": rows, "nextCursor": None}})
+    elif method == "session/set_config_option":
+        sid = params["sessionId"]
+        cid = params["configId"]
+        val = params["value"]
+        st = load_state()
+        row = st[sid]
+        if cid == "model":
+            row["model"] = val
+        elif cid == "reasoning_effort":
+            row["effort"] = val
+        save_state(st)
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"configOptions": config_options(row["model"], row["effort"])},
+        })
+    elif method == "_x.ai/session/rename":
+        sid = params["sessionId"]
+        st = load_state()
+        st[sid]["title"] = params["title"]
+        save_state(st)
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"success": True}})
+    elif method == "_x.ai/session/info":
+        sid = params["sessionId"]
+        st = load_state()
+        row = st[sid]
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "result": {
+                    "sessionId": sid,
+                    "cwd": row["cwd"],
+                    "model": row["model"],
+                    "modelFingerprint": "fp-1",
+                    "turns": row["turns"],
+                    "context": {
+                        "used": 4200,
+                        "total": 500000,
+                        "compactionCount": row["compactions"],
+                        "usagePct": 0.84,
+                    },
+                }
+            },
+        })
+    elif method == "session/prompt":
+        sid = params["sessionId"]
+        prompt_text = params["prompt"][0]["text"]
+        st = load_state()
+        row = st[sid]
+        sdir = session_dir(row["cwd"], sid)
+        user_event = {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": sid,
+                "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": {"type": "text", "text": prompt_text},
+                    "_meta": {"promptId": "p-" + str(req_id), "modelId": row["model"]},
+                },
+            },
+        }
+        with (sdir / "updates.jsonl").open("a") as u:
+            u.write(json.dumps(user_event) + "\n")
+        send(user_event)
+        if prompt_text == "/compact":
+            row["compactions"] += 1
+            save_state(st)
+            cp_event = {
+                "jsonrpc": "2.0",
+                "method": "_x.ai/session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "compaction_checkpoint",
+                        "checkpoint_id": str(uuid.uuid4()),
+                        "auto_compact_completed": True,
+                    },
+                },
+            }
+            with (sdir / "updates.jsonl").open("a") as u:
+                u.write(json.dumps(cp_event) + "\n")
+            send(cp_event)
+        else:
+            row["turns"] += 1
+            save_state(st)
+            with (sdir / "chat_history.jsonl").open("a") as ch:
+                ch.write(json.dumps({
+                    "role": "assistant",
+                    "model_id": row["model"] + "-build",
+                    "reasoning_effort": row["effort"],
+                    "timestamp": "2027-01-01T12:05:00Z",
+                }) + "\n")
+        (sdir / "signals.json").write_text(json.dumps({
+            "contextTokensUsed": 4200,
+            "contextWindowTokens": 500000,
+            "compactionCount": row["compactions"],
+            "turnCount": row["turns"],
+        }))
+        send({
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session/update",
+            "params": {
+                "sessionId": sid,
+                "update": {
+                    "sessionUpdate": "turn_completed",
+                    "stop_reason": "end_turn",
+                    "usage": {"contextTokensUsed": 4200, "contextWindowTokens": 500000},
+                },
+            },
+        })
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+    elif method == "session/cancel":
+        pass
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"_meta": {"x.ai/closeOutcome": "closed"}}})
+        break
+"""
+
+
+class GrokTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hg-", dir="/tmp")).resolve()
+        self.home = self.tmp / "grok-home"
+        self.home.mkdir(mode=0o700)
+        self.state_dir = self.tmp / "state"
+        self.state_dir.mkdir(mode=0o700)
+        self.cwd = self.tmp / "workspace"
+        self.cwd.mkdir(mode=0o755)
+        self.binary = self.tmp / "fake-grok"
+        self.binary.write_text(FAKE_GROK)
+        self.binary.chmod(0o700)
+        self.env_patch = patch.dict(
+            os.environ,
+            {
+                "HARNESS_GROK_BIN": str(self.binary),
+                "HARNESS_GROK_HOME": str(self.home),
+                "HARNESS_STATE_DIR": str(self.state_dir),
+            },
+        )
+        self.env_patch.start()
+        self.ns = grok.Namespace.selected()
+
+    def tearDown(self):
+        self.env_patch.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def call(self, request):
+        return api.handle_request(request, h)
+
+    def request(self, sid, op, **fields):
+        return self.call(
+            {
+                "protocol": "harness.v1",
+                "operation": op,
+                "target": {"vendor": "grok", "session_id": sid},
+                **fields,
+            }
+        )
+
+    def wait_idle(self, sid, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            obs = self.request(sid, "activity")
+            if obs["data"].get("activity", {}).get("state") == "idle":
+                return obs
+            time.sleep(0.03)
+        self.fail(f"session {sid} did not become idle")
+
+    def test_grok_acp_lifecycle_controls_and_fenric_bridge(self):
+        # 1. Create worker (auto-provisions trusted_folders.toml, renames natively, delivers prompt).
+        created = self.call(
+            {
+                "protocol": "harness.v1",
+                "operation": "create",
+                "target": {"vendor": "grok"},
+                "cwd": str(self.cwd),
+                "managed_directory": str(self.cwd),
+                "model": "grok-4.6",
+                "effort": "low",
+                "name": "grok-alpha",
+                "correlation": "create-corr-1",
+                "prompt": "hello grok",
+            }
+        )
+        self.assertEqual(created["status"], "ok", created)
+        sid = created["data"]["creation"]["session_id"]
+        self.assertTrue(sid)
+        self.assertEqual(created["data"]["creation"]["name"], "grok-alpha")
+        self.assertEqual(created["data"]["creation"]["native_settings"]["model"], "grok-4.6")
+        self.assertEqual(created["data"]["creation"]["native_settings"]["effort"], "low")
+        # Verify CLI spawned with exact --no-leader flag.
+        argv = json.loads((self.home / "argv.json").read_text())
+        self.assertEqual(argv, ["agent", "--no-leader", "stdio"])
+        # Verify trusted_folders.toml written atomically with mode 0600.
+        trust_doc = tomllib.loads((self.home / "trusted_folders.toml").read_text())
+        self.assertTrue(trust_doc["folders"][str(self.cwd)]["trusted"])
+        self.assertEqual(stat.S_IMODE((self.home / "trusted_folders.toml").lstat().st_mode), 0o600)
+
+        try:
+            self.wait_idle(sid)
+
+            # 2. Idempotent create replay returns same session without spawning twice.
+            replayed = self.call(
+                {
+                    "protocol": "harness.v1",
+                    "operation": "create",
+                    "target": {"vendor": "grok"},
+                    "cwd": str(self.cwd),
+                    "managed_directory": str(self.cwd),
+                    "model": "grok-4.6",
+                    "effort": "low",
+                    "name": "grok-alpha",
+                    "correlation": "create-corr-1",
+                    "prompt": "hello grok",
+                }
+            )
+            self.assertEqual(replayed["data"]["creation"]["session_id"], sid)
+            self.assertTrue(replayed["data"]["creation"]["reconciled"])
+
+            # 3. Deliver + confirmed native receipt (grok-user-request-v1).
+            delivered = self.request(sid, "deliver", prompt="second prompt", correlation="del-1")
+            self.assertEqual(delivered["status"], "ok", delivered)
+            self.wait_idle(sid)
+            rec = self.request(sid, "reconcile", prompt="second prompt", correlation="del-1")
+            self.assertEqual(rec["dispatch"], "confirmed", rec)
+            self.assertEqual(rec["evidence"][0]["payload_transform"], "grok-user-request-v1")
+
+            # 4. Native rename (_x.ai/session/rename) and no-op rename.
+            renamed = self.request(sid, "rename", name="grok-beta")
+            self.assertEqual(renamed["status"], "ok", renamed)
+            self.assertEqual(renamed["data"]["rename"]["observed_name"], "grok-beta")
+            self.assertFalse(renamed["data"]["rename"]["no_op"])
+            noop_rename = self.request(sid, "rename", name="grok-beta")
+            self.assertTrue(noop_rename["data"]["rename"]["no_op"])
+
+            # 5. settings_read (with inference_model/inference_effort) + settings_update.
+            sread = self.request(sid, "settings_read")
+            self.assertEqual(sread["status"], "ok", sread)
+            self.assertEqual(sread["data"]["settings"]["model"], "grok-4.6")
+            self.assertEqual(sread["data"]["settings"]["effort"], "low")
+            self.assertEqual(sread["data"]["settings"]["inference_model"], "grok-4.6-build")
+            self.assertEqual(sread["data"]["settings"]["inference_effort"], "low")
+
+            supd = self.request(sid, "settings_update", model="grok-4.7", effort="xhigh")
+            self.assertEqual(supd["status"], "ok", supd)
+            sread2 = self.request(sid, "settings_read")
+            self.assertEqual(sread2["data"]["settings"]["model"], "grok-4.7")
+            self.assertEqual(sread2["data"]["settings"]["effort"], "xhigh")
+
+            # 6. context_usage (live _x.ai/session/info) + compact + compact_status.
+            ctx = self.request(sid, "context_usage")
+            self.assertEqual(ctx["status"], "ok", ctx)
+            self.assertEqual(ctx["data"]["context"]["used_tokens"], 4200)
+            self.assertEqual(ctx["data"]["context"]["capacity_tokens"], 500000)
+
+            comp = self.request(sid, "compact", correlation="cmp-1")
+            self.assertEqual(comp["status"], "ok", comp)
+            self.wait_idle(sid)
+            bid = comp["data"]["compaction"]["boundary_id"]
+            cstatus = self.request(sid, "compact_status", compaction={"boundary_id": bid})
+            self.assertEqual(cstatus["status"], "ok", cstatus)
+            self.assertEqual(cstatus["data"]["compaction"]["terminal"], "completed")
+
+            # 7. sessions listing merges native session/list with managed records.
+            listed = self.call(
+                {"protocol": "harness.v1", "operation": "sessions", "target": {"vendor": "grok"}}
+            )
+            self.assertEqual(listed["status"], "ok", listed)
+            row = next(r for r in listed["data"]["sessions"] if r["session_id"] == sid)
+            self.assertTrue(row["managed"])
+            self.assertEqual(row["name"], "grok-beta")
+
+            # 8. Stop + offline context_usage fallback + clean revival on deliver.
+            stopped = self.request(sid, "stop")
+            self.assertEqual(stopped["status"], "ok", stopped)
+            self.assertEqual(stopped["cleanup"], "ok")
+            ctx_offline = self.request(sid, "context_usage")
+            self.assertEqual(ctx_offline["status"], "ok", ctx_offline)
+            self.assertEqual(ctx_offline["data"]["context"]["used_tokens"], 4200)
+
+            # Revival works cleanly when provenance verification passes for mock binary.
+            with patch.object(
+                core,
+                "verify_executable_provenance",
+                return_value={
+                    "path": str(self.binary.resolve()),
+                    "sha256": grok.file_sha256(self.binary),
+                    "provenance": {"scheme": "mock"},
+                },
+            ):
+                revived = self.request(sid, "deliver", prompt="after stop", correlation="del-2")
+            self.assertEqual(revived["status"], "ok", revived)
+            self.assertEqual(revived["data"]["lifecycle"]["resume"]["outcome"], "confirmed")
+            self.wait_idle(sid)
+
+            # 9. GrokACP permission one-shot enforcement + FenricBridge via shared fenric.json fallback.
+            child = grok.GrokACP(self.ns, str(self.cwd))
+            try:
+                child.session_id = sid
+                perm_req = {
+                    "jsonrpc": "2.0",
+                    "id": 0,
+                    "method": "session/request_permission",
+                    "params": {
+                        "sessionId": sid,
+                        "toolCall": {
+                            "toolCallId": "grok-tc-1",
+                            "kind": "execute",
+                            "title": "Run shell command",
+                            "rawInput": {"command": "git status"},
+                            "_meta": {"x.ai/tool": {"name": "shell", "risk": "external"}},
+                        },
+                        "options": [
+                            {
+                                "optionId": "always-allow",
+                                "name": "Always allow",
+                                "kind": "allow_always",
+                            },
+                            {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+                            {
+                                "optionId": "reject-once",
+                                "name": "Reject once",
+                                "kind": "reject_once",
+                            },
+                            {
+                                "optionId": "reject-always",
+                                "name": "Always reject",
+                                "kind": "reject_always",
+                            },
+                        ],
+                    },
+                }
+                child.permission(perm_req)
+                pobs = child.permission_observation("gen-g1")
+                self.assertEqual(pobs["schema"], "harness.grok-permissions.v1")
+                self.assertEqual(
+                    pobs["requests"][0]["tool_meta"], {"name": "shell", "risk": "external"}
+                )
+                with self.assertRaisesRegex(grok.Unavailable, "grok-permission-option-unavailable"):
+                    child.resolve_permission(
+                        0, pobs["requests"][0]["request_sha256"], "always-allow"
+                    )
+                with self.assertRaisesRegex(grok.Unavailable, "grok-permission-option-unavailable"):
+                    child.resolve_permission(
+                        0, pobs["requests"][0]["request_sha256"], "reject-always"
+                    )
+
+                # Shared <HARNESS_STATE_DIR>/fenric.json fallback (no grok-fenric.json present).
+                fake_fenric = self.tmp / "fake_fenric.py"
+                captured_req_path = self.tmp / "fenric_req.json"
+                fake_fenric.write_text(
+                    "import json, os, socket, struct, sys, time\n"
+                    "fd = int(sys.argv[-1])\n"
+                    "sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)\n"
+                    "def rd():\n"
+                    "    n = struct.unpack('>I', sock.recv(4))[0]\n"
+                    "    b = bytearray()\n"
+                    "    while len(b) < n:\n"
+                    "        b.extend(sock.recv(n - len(b)))\n"
+                    "    return json.loads(b.decode())\n"
+                    "def wr(v):\n"
+                    "    d = json.dumps(v, sort_keys=True, separators=(',', ':')).encode()\n"
+                    "    sock.sendall(struct.pack('>I', len(d)) + d)\n"
+                    "req = rd()\n"
+                    f"open({str(captured_req_path)!r}, 'w').write(json.dumps(req))\n"
+                    "ctx = req['context']\n"
+                    "wr({'type': 'availability', 'interaction_id': ctx['interaction_id'], "
+                    "'transport': req['transport'], 'surface': 'remote', 'state': 'available', "
+                    "'protected_capability': 'https://fenric.tail.ts.net/d/grok-token'})\n"
+                    "time.sleep(0.1)\n"
+                    "wr({'type': 'response', 'response': {'protocol': 'fenric.operator-response.v1', "
+                    "'interaction_id': ctx['interaction_id'], 'decision_digest': req['decision_digest'], "
+                    "'transport': req['transport'], 'expires_at_ms': ctx['expires_at_ms'], "
+                    "'settlement_id': 'settle-g1', 'collection': 'answered', 'answer': 'allow-once', "
+                    "'observation': {**ctx['expected_observations'][0], 'observation_id': 'obs-g1', "
+                    "'observed_at_ms': int(time.time() * 1000), 'policy_ref': ctx['principal_policy']}, "
+                    "'effect': {'outcome': 'not_applicable', 'destination': None, 'filled': [], "
+                    "'skipped': [], 'detail': 'none', 'destination_confirmed': False}}})\n"
+                    "rd(); rd()\n"
+                    "wr({'type': 'terminal', 'interaction_id': ctx['interaction_id'], "
+                    "'transport': req['transport'], 'state': 'closed'})\n"
+                )
+                wrapper = self.tmp / "fenric-python"
+                wrapper.write_text(
+                    f"#!{sys.executable}\n"
+                    f"import os, sys\n"
+                    f"os.execv({sys.executable!r}, [{sys.executable!r}, {str(fake_fenric)!r}, *sys.argv[1:]])\n"
+                )
+                wrapper.chmod(0o700)
+                shared_cfg = self.state_dir / "fenric.json"
+                shared_cfg.write_text(
+                    json.dumps(
+                        {
+                            "schema": "harness.fenric.v1",
+                            "python": str(wrapper),
+                            "host_label": "MAIN",
+                            "expected_remote_login": "wolf@example.com",
+                            "principal_policy": "owner-policy-v1",
+                        }
+                    )
+                )
+                shared_cfg.chmod(0o600)
+                with patch.object(child, "write") as written:
+                    bridge = grok.FenricBridge(vendor="grok")
+                    bridge.sync(child, "gen-g1", "workspace")
+                    seen_url = None
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline and 0 in child.permissions:
+                        bridge.sync(child, "gen-g1", "workspace")
+                        obs_now = child.permission_observation("gen-g1", fenric=bridge)
+                        if obs_now["resolution"] == "external-operator-channel":
+                            seen_url = obs_now["requests"][0]["availability"]["url"]
+                        time.sleep(0.02)
+                    bridge.close_all()
+                self.assertEqual(seen_url, "https://fenric.tail.ts.net/d/grok-token")
+                self.assertNotIn(0, child.permissions)
+                self.assertEqual(
+                    written.call_args.args[0]["result"]["outcome"],
+                    {"outcome": "selected", "optionId": "allow-once"},
+                )
+                sent_req = json.loads(captured_req_path.read_text())
+                self.assertEqual(sent_req["context"]["native"]["harness"], "grok")
+                self.assertEqual(sent_req["context"]["native"]["route"], "grok.permission")
+                self.assertEqual(
+                    sent_req["context"]["presentation"]["mapping"], "fenric.grok-permission.v1"
+                )
+                self.assertEqual(sent_req["context"]["choices"], ["allow-once", "reject-once"])
+                self.assertIn("Grok Build", sent_req["context"]["presentation"]["spec"]["message"])
+                self.assertIn(
+                    "Tool metadata:", sent_req["context"]["presentation"]["spec"]["message"]
+                )
+            finally:
+                child.close()
+
+            # 10. Idle/closed-only attach execs `grok --resume <UUID>`.
+            self.assertEqual(self.request(sid, "stop")["cleanup"], "ok")
+            with (
+                patch.object(sys.stdin, "isatty", return_value=True),
+                patch.object(sys.stdout, "isatty", return_value=True),
+                patch.object(os, "chdir") as chdir,
+                patch.object(os, "execvpe") as execvpe,
+            ):
+                grok.attach_session(sid, api.Budget(5))
+            chdir.assert_called_once_with(str(self.cwd))
+            self.assertEqual(execvpe.call_args.args[1][1:], ["--resume", sid])
+        finally:
+            self.request(sid, "stop")
+
+    def test_grok_trust_release_check_inventory_and_update(self):
+        # 1. Folder trust preserves existing unrelated entries and refuses protected scopes.
+        other = self.tmp / "other-project"
+        other.mkdir()
+        (self.home / "trusted_folders.toml").write_text(
+            f"[folders.{json.dumps(str(other))}]\ntrusted = true\ndecided_at = 1700000000\n"
+        )
+        (self.home / "trusted_folders.toml").chmod(0o600)
+        plan_res = self.call(
+            {
+                "protocol": "harness.v1",
+                "operation": "worker_trust",
+                "target": {"vendor": "grok"},
+                "cwd": str(self.cwd),
+                "managed_directory": str(self.cwd),
+                "dry_run": True,
+            }
+        )
+        self.assertEqual(plan_res["status"], "ok", plan_res)
+        plan = plan_res["data"]["plan"]
+        self.assertEqual(plan["schema"], "harness.grok-trust-plan.v1")
+        self.assertFalse(plan["before"])
+        self.assertTrue(plan["changed"])
+
+        applied = self.call(
+            {
+                "protocol": "harness.v1",
+                "operation": "worker_trust",
+                "target": {"vendor": "grok"},
+                "cwd": str(self.cwd),
+                "managed_directory": str(self.cwd),
+                "dry_run": False,
+                "correlation": "trust-corr-1",
+                "expected_plan_sha256": plan["plan_sha256"],
+            }
+        )
+        self.assertEqual(applied["status"], "ok", applied)
+        doc = tomllib.loads((self.home / "trusted_folders.toml").read_text())
+        self.assertTrue(doc["folders"][str(other)]["trusted"])
+        self.assertTrue(doc["folders"][str(self.cwd)]["trusted"])
+
+        # Protected scope ($HOME) must refuse.
+        home_refused = self.call(
+            {
+                "protocol": "harness.v1",
+                "operation": "worker_trust",
+                "target": {"vendor": "grok"},
+                "cwd": str(Path.home().resolve()),
+                "managed_directory": str(Path.home().resolve()),
+                "dry_run": True,
+            }
+        )
+        self.assertEqual(home_refused["status"], "unavailable")
+        self.assertEqual(home_refused["reason"], "trust-protected-scope")
+
+        # 2. release_check parses vendor-text-version and compares against `grok --version`.
+        with patch.object(
+            api.maintenance,
+            "_fetch_release",
+            return_value={
+                "release": {"tag": "1.0.123", "version": "1.0.123", "published_at": None},
+                "reason": None,
+                "cleanup": "ok",
+            },
+        ):
+            rel = self.call(
+                {
+                    "protocol": "harness.v1",
+                    "operation": "release_check",
+                    "target": {"vendor": "grok"},
+                    "components": ["cli"],
+                }
+            )
+        self.assertEqual(rel["status"], "ok", rel)
+        row = rel["data"]["components"][0]
+        self.assertEqual(row["distribution"], "vendor-text-version")
+        self.assertEqual(row["comparison"], "older")
+        self.assertEqual(row["release"]["version"], "1.0.123")
+        # Plain-text parser validates strict semver only.
+        self.assertEqual(
+            api.maintenance._release_document("grok", "1.0.122\n")["version"], "1.0.122"
+        )
+        with self.assertRaises(ValueError):
+            api.maintenance._release_document("grok", "v1.0.122-beta\n")
+
+        # 3. Inventory: explicit grok reports grok CLI; omitted target keeps (claude, codex) only.
+        inv_grok = self.call(
+            {"protocol": "harness.v1", "operation": "inventory", "target": {"vendor": "grok"}}
+        )
+        self.assertEqual([p["vendor"] for p in inv_grok["data"]["providers"]], ["grok"])
+        self.assertIn("1.0.122", inv_grok["data"]["providers"][0]["installed_cli"]["version"])
+
+        # 4. Update dry-run plans CLI and refuses daemon.
+        upd_cli = self.call(
+            {
+                "protocol": "harness.v1",
+                "operation": "update",
+                "target": {"vendor": "grok"},
+                "components": ["cli"],
+                "dry_run": True,
+            }
+        )
+        self.assertEqual(upd_cli["status"], "ok", upd_cli)
+        self.assertEqual(upd_cli["data"]["update"]["rows"][0]["outcome"], "planned")
+
+        upd_daemon = self.call(
+            {
+                "protocol": "harness.v1",
+                "operation": "update",
+                "target": {"vendor": "grok"},
+                "components": ["daemon"],
+                "dry_run": True,
+            }
+        )
+        self.assertEqual(upd_daemon["status"], "unavailable")
+        self.assertEqual(
+            upd_daemon["data"]["update"]["rows"][0]["reason"], "grok-daemon-update-unsupported"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

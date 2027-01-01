@@ -4514,6 +4514,7 @@ class ClaudeWrappedReceiptTests(ApiCase):
                 "claude": ["claude-pasted-content-v1", "claude-pasted-content-v2"],
                 "codex": [],
                 "agy": ["agy-user-request-v1"],
+                "grok": ["grok-user-request-v1"],
             },
         )
         self.assertEqual(

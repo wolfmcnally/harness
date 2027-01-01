@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""One CLI for local Claude Code, Codex and managed Antigravity sessions.
+"""One CLI for local Claude Code, Codex, Antigravity and Grok Build sessions.
 
-    harness new <claude|codex|agy> --model MODEL --effort EFFORT [--execution-mode auto] [--cwd PATH] [--project PREFIX] [--name NAME] [--receipt PATH] [--json] PROMPT
-    harness steer [claude|codex|agy] SESSION_UUID PROMPT
-    harness rename [claude|codex] SESSION_UUID NAME
-    harness stop [claude|codex|agy] SESSION_UUID
-    harness cancel agy SESSION_UUID
-    harness permission agy SESSION_UUID
-    harness log [claude|codex|agy] [--n LINES] SESSION_UUID
+    harness new <claude|codex|agy|grok> --model MODEL --effort EFFORT [--execution-mode auto] [--cwd PATH] [--project PREFIX] [--name NAME] [--receipt PATH] [--json] PROMPT
+    harness steer [claude|codex|agy|grok] SESSION_UUID PROMPT
+    harness rename [claude|codex|grok] SESSION_UUID NAME
+    harness stop [claude|codex|agy|grok] SESSION_UUID
+    harness cancel <agy|grok> SESSION_UUID
+    harness permission <agy|grok> SESSION_UUID
+    harness log [claude|codex|agy|grok] [--n LINES] SESSION_UUID
     harness snapshot [claude|codex] [--timeout SECONDS] SESSION_UUID
-    harness context [claude|codex|agy] SESSION_UUID
-    harness settings [claude|codex|agy] SESSION_UUID [--model MODEL] [--effort EFFORT] [--execution-mode auto]
-    harness compact [claude|codex|agy] SESSION_UUID
-    harness compact-status [claude|codex|agy] SESSION_UUID <native receipt options>
-    harness attach [claude|codex|agy] SESSION_UUID [--endpoint unix:///PATH]
-    harness inventory|sessions|capabilities [claude|codex|agy]
-    harness release-check [claude|codex|agy] [--component cli|daemon|desktop]
-    harness quiescence [claude|codex|agy] SESSION_UUID... [--endpoint unix:///PATH]
-    harness maintenance-plan [claude|codex|agy] [--session SESSION_UUID] [--component cli|daemon|desktop] [--endpoint unix:///PATH]
-    harness update claude|codex|agy [--component cli|daemon | --all] [--dry-run] [--timeout SECONDS] [--max-bytes N]
+    harness context [claude|codex|agy|grok] SESSION_UUID
+    harness settings [claude|codex|agy|grok] SESSION_UUID [--model MODEL] [--effort EFFORT] [--execution-mode auto]
+    harness compact [claude|codex|agy|grok] SESSION_UUID
+    harness compact-status [claude|codex|agy|grok] SESSION_UUID <native receipt options>
+    harness attach [claude|codex|agy|grok] SESSION_UUID [--endpoint unix:///PATH]
+    harness inventory|sessions|capabilities [claude|codex|agy|grok]
+    harness release-check [claude|codex|agy|grok] [--component cli|daemon|desktop]
+    harness quiescence [claude|codex|agy|grok] SESSION_UUID... [--endpoint unix:///PATH]
+    harness maintenance-plan [claude|codex|agy|grok] [--session SESSION_UUID] [--component cli|daemon|desktop] [--endpoint unix:///PATH]
+    harness update claude|codex|agy|grok [--component cli|daemon | --all] [--dry-run] [--timeout SECONDS] [--max-bytes N]
     harness rpc                      (one bounded harness.v1 JSON request)
                                     (codex snapshot also: [--cols N] [--rows N])
 
@@ -79,7 +79,8 @@ Creation adds only its exact canonical directory to trustedWorkspaces before sta
 native tool permissions are never approved. See API.md for qualification limits.
 
 Environment: HARNESS_CLAUDE_BIN, HARNESS_CODEX_BIN, HARNESS_AGY_BIN,
-CLAUDE_CONFIG_DIR, CODEX_HOME, HARNESS_AGY_HOME (default ~/.gemini).
+HARNESS_GROK_BIN, CLAUDE_CONFIG_DIR, CODEX_HOME, HARNESS_AGY_HOME (default ~/.gemini),
+HARNESS_GROK_HOME (default $GROK_HOME or ~/.grok).
 """
 
 from __future__ import annotations
@@ -130,13 +131,15 @@ def parse_cli(args: list[str]):
     if not args or args[0] not in actions:
         raise HarnessError(__doc__.split("Environment:")[0].strip())
     action, tail = args[0], args[1:]
-    vendor = tail.pop(0) if tail and tail[0] in ("claude", "codex", "agy") else None
+    vendor = tail.pop(0) if tail and tail[0] in ("claude", "codex", "agy", "grok") else None
     p = argparse.ArgumentParser(
         prog=f"harness {action}" + (f" {vendor}" if vendor else ""), allow_abbrev=False
     )
     if action == "new":
         if vendor is None:
-            raise HarnessError("new requires claude, codex or agy immediately after the subcommand")
+            raise HarnessError(
+                "new requires claude, codex, agy or grok immediately after the subcommand"
+            )
         p.add_argument("prompt")
         p.add_argument("--name")
         p.add_argument("--project")
@@ -150,7 +153,7 @@ def parse_cli(args: list[str]):
     elif action == "update":
         if vendor is None:
             raise HarnessError(
-                "update requires claude, codex or agy immediately after the subcommand"
+                "update requires claude, codex, agy or grok immediately after the subcommand"
             )
         selection = p.add_mutually_exclusive_group()
         selection.add_argument("--component", action="append", choices=("cli", "daemon"))
@@ -198,7 +201,7 @@ def parse_cli(args: list[str]):
                 p.add_argument("--item-id")
                 p.add_argument("--boundary-id")
     parsed = p.parse_intermixed_args(tail)
-    if vendor in {"claude", "agy"} and getattr(parsed, "endpoint", None) is not None:
+    if vendor in {"claude", "agy", "grok"} and getattr(parsed, "endpoint", None) is not None:
         raise HarnessError("--endpoint restricts the target to codex")
     return vendor, action, parsed
 
@@ -249,7 +252,7 @@ def _cli_new(vendor: str, args) -> int:
 
 def _cli_update(vendor: str, args) -> int:
     components = (
-        (["cli"] if vendor in {"claude", "agy"} else ["cli", "daemon"])
+        (["cli"] if vendor in {"claude", "agy", "grok"} else ["cli", "daemon"])
         if args.all
         else args.component or ["cli"]
     )
@@ -324,7 +327,7 @@ def _cli_listing(vendor: str | None, action: str, args) -> int:
     outcome = execute(request)
     if action == "capabilities" and vendor and outcome["status"] == "ok":
         for key, value in outcome["data"].items():
-            if isinstance(value, dict) and set(value) & {"claude", "codex", "agy"}:
+            if isinstance(value, dict) and set(value) & {"claude", "codex", "agy", "grok"}:
                 outcome["data"][key] = {
                     name: item for name, item in value.items() if name == vendor
                 }
@@ -378,7 +381,7 @@ def _cli_existing(vendor: str | None, action: str, args) -> int:
         print(json.dumps(envelope, ensure_ascii=False))
         if (
             action in {"compact", "compact-status"}
-            and outcome["vendor"] != "agy"
+            and outcome["vendor"] not in {"agy", "grok"}
             and envelope["data"].get("compaction", {}).get("terminal") != "completed"
         ):
             return 1

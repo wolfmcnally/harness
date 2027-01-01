@@ -626,7 +626,7 @@ def new_worker_creation(
         "status": "unavailable",
         "reason": "creation-not-started",
     }
-    if vendor == "agy":
+    if vendor in {"agy", "grok"}:
         record.update(
             input_state="not_requested" if prompt is None else "not_started",
             input_correlation=(input_correlation or uuid.uuid4().hex)
@@ -640,11 +640,16 @@ def new_worker_creation(
                 _core._agy_module()._require_pinned_runtime()
             except _core._agy_module().Unavailable as exc:
                 raise _core.Unavailable(str(exc)) from None
+        elif vendor == "grok":
+            try:
+                _core._grok_module()._require_pinned_runtime()
+            except _core._grok_module().Unavailable as exc:
+                raise _core.Unavailable(str(exc)) from None
         else:
             _core.require_qualified_runtime_if_pinned(
                 vendor, shutil.which(h.cli(vendor)) or h.cli(vendor)
             )
-        if vendor in {"claude", "agy"}:
+        if vendor in {"claude", "agy", "grok"}:
             request = {
                 "protocol": _core.PROTOCOL,
                 "operation": "worker_trust",
@@ -676,6 +681,17 @@ def new_worker_creation(
                 raise _core.Unavailable(outcome["reason"])
             if vendor == "agy":
                 _, before_launch, _, _, _ = _core._agy_call(
+                    "trust_snapshot",
+                    _core._agy_api(),
+                    str(directory),
+                    str(directory),
+                )
+                observed_identity = (
+                    before_launch["directory_identity"]["device"],
+                    before_launch["directory_identity"]["inode"],
+                )
+            elif vendor == "grok":
+                _, before_launch, _, _, _ = _core._grok_call(
                     "trust_snapshot",
                     _core._agy_api(),
                     str(directory),
@@ -717,6 +733,21 @@ def new_worker_creation(
                 )
                 if prompt is not None:
                     record["input_state"] = "possible"
+            elif vendor == "grok":
+                native_id = _core._grok_call(
+                    "new",
+                    _core._agy_api(),
+                    h,
+                    prompt,
+                    chosen["name"],
+                    model,
+                    effort,
+                    cwd=str(directory),
+                    input_correlation=record["input_correlation"],
+                    creation_evidence=record.setdefault("creation_settings", {}),
+                )
+                if prompt is not None:
+                    record["input_state"] = "possible"
             else:
                 native = {"claude": h.claude_new, "codex": h.codex_new}[vendor]
                 native_id = native(prompt, chosen["name"], model, effort, cwd=str(directory))
@@ -726,7 +757,7 @@ def new_worker_creation(
                 status="ok",
                 reason="ok",
                 naming="verified"
-                if vendor == "codex"
+                if vendor in {"codex", "grok"}
                 else "harness-metadata"
                 if vendor == "agy"
                 else "requested",
@@ -753,12 +784,15 @@ def new_worker_creation(
                     reason="naming-unverified"
                     if getattr(exc, "naming_outcome", None)
                     else str(exc)
-                    if vendor == "agy"
+                    if vendor in {"agy", "grok"}
                     else "created-input-unverified",
                 )
-                if vendor == "agy" and str(exc) == "agy-created-input-unverified":
+                if vendor in {"agy", "grok"} and str(exc) in {
+                    "agy-created-input-unverified",
+                    "grok-created-input-unverified",
+                }:
                     record["input_state"] = "possible"
-                if vendor == "agy" and getattr(exc, "input_state", None) is not None:
+                if vendor in {"agy", "grok"} and getattr(exc, "input_state", None) is not None:
                     record["input_state"] = exc.input_state
             # Never infer no effect from a failed launcher, or echo vendor output.
         receipt.save(record)

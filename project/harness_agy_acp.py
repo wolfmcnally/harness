@@ -657,7 +657,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.2.4"},
+                "clientInfo": {"name": "harness", "version": "0.3.0"},
             },
             15,
         )
@@ -1066,19 +1066,42 @@ def _extract_auto_review(params, action):
     return None
 
 
-def _fenric_config_path():
-    explicit = os.environ.get("HARNESS_AGY_FENRIC_CONFIG")
+def _extract_grok_tool_meta(params, action):
+    tool_call = params.get("toolCall") if isinstance(params, dict) else None
+    containers = (tool_call, action, params) if isinstance(tool_call, dict) else (action, params)
+    for container in containers:
+        if not isinstance(container, dict):
+            continue
+        meta = container.get("_meta")
+        if isinstance(meta, dict) and meta.get("x.ai/tool") is not None:
+            return meta["x.ai/tool"]
+    return None
+
+
+def _fenric_config_candidates(vendor="agy"):
+    env_key = f"HARNESS_{vendor.upper()}_FENRIC_CONFIG"
+    explicit = os.environ.get(env_key)
     if explicit:
-        return Path(explicit).expanduser()
+        return [Path(explicit).expanduser()]
+    shared_explicit = os.environ.get("HARNESS_FENRIC_CONFIG")
+    if shared_explicit:
+        return [Path(shared_explicit).expanduser()]
     state = os.environ.get("HARNESS_STATE_DIR")
-    if state:
-        return Path(state).expanduser() / "agy-fenric.json"
-    return Path.home() / ".local" / "state" / "harness" / "agy-fenric.json"
+    base = Path(state).expanduser() if state else Path.home() / ".local" / "state" / "harness"
+    return [base / f"{vendor}-fenric.json", base / "fenric.json"]
 
 
-def _load_fenric_config():
+def _fenric_config_path(vendor="agy"):
+    candidates = _fenric_config_candidates(vendor)
+    for candidate in candidates:
+        if os.path.lexists(candidate):
+            return candidate
+    return candidates[0]
+
+
+def _load_fenric_config(vendor="agy"):
     """Read optional owner-only Fenric host config. Absence returns (None, None)."""
-    path = _fenric_config_path()
+    path = _fenric_config_path(vendor)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -1102,9 +1125,10 @@ def _load_fenric_config():
         cfg = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
     except (ValueError, UnicodeError):
         return None, "fenric-config-invalid"
+    allowed_schemas = {"harness.fenric.v1", f"harness.{vendor}-fenric.v1"}
     if (
         not isinstance(cfg, dict)
-        or cfg.get("schema") != "harness.agy-fenric.v1"
+        or cfg.get("schema") not in allowed_schemas
         or not isinstance(cfg.get("python"), str)
         or not Path(cfg["python"]).is_absolute()
         or not Path(cfg["python"]).is_file()
@@ -1145,7 +1169,7 @@ def _fenric_write_frame(sock, message):
         sock.setblocking(False)
 
 
-def _fenric_build_permission_request(child, key, generation, cfg, project_name):
+def _fenric_build_permission_request(child, key, generation, cfg, project_name, *, vendor="agy"):
     pending = child.permissions[key]
     rpc = child._permission_rpcs[key]
     params = pending["callback"]
@@ -1160,14 +1184,20 @@ def _fenric_build_permission_request(child, key, generation, cfg, project_name):
         for k in ("title", "kind", "rawInput", "content", "locations")
         if action.get(k) not in (None, {}, [], "")
     }
+    provider_label = "Grok Build" if vendor == "grok" else "Antigravity"
     lines = [
-        "Antigravity requests a decision for exactly one pending tool call.",
+        f"{provider_label} requests a decision for exactly one pending tool call.",
         "Action (untrusted action data):",
         encode(summary).decode("utf-8"),
     ]
-    auto_review = _extract_auto_review(params, action)
-    if auto_review is not None:
-        lines.extend(["Auto-review escalation metadata:", encode(auto_review).decode("utf-8")])
+    if vendor == "grok":
+        tool_meta = _extract_grok_tool_meta(params, action)
+        if tool_meta is not None:
+            lines.extend(["Tool metadata:", encode(tool_meta).decode("utf-8")])
+    else:
+        auto_review = _extract_auto_review(params, action)
+        if auto_review is not None:
+            lines.extend(["Auto-review escalation metadata:", encode(auto_review).decode("utf-8")])
     lines.extend(
         [
             "Allowing runs this exact action once with unchanged input. "
@@ -1231,15 +1261,15 @@ def _fenric_build_permission_request(child, key, generation, cfg, project_name):
     context = {
         "protocol": "fenric.operator-response.v1",
         "interaction_id": str(uuid.uuid4()),
-        "audience": "harness.agy-permission",
+        "audience": f"harness.{vendor}-permission",
         "host": hostname,
-        "environment": "agy-acp",
-        "project": project_name or "agy",
+        "environment": f"{vendor}-acp",
+        "project": project_name or vendor,
         "participant": None,
         "session": child.session_id,
         "native": {
-            "harness": "agy",
-            "route": "agy.permission",
+            "harness": vendor,
+            "route": f"{vendor}.permission",
             "method": "session/request_permission",
             "request_id": key,
             "thread_id": None,
@@ -1260,11 +1290,11 @@ def _fenric_build_permission_request(child, key, generation, cfg, project_name):
         "issued_at_ms": issued,
         "expires_at_ms": expires,
         "destination": None,
-        "presentation": {"mapping": "fenric.agy-permission.v1", "spec": spec},
+        "presentation": {"mapping": f"fenric.{vendor}-permission.v1", "spec": spec},
         "expected_observations": expected,
     }
     transport = {
-        "adapter_instance": "harness-agy",
+        "adapter_instance": f"harness-{vendor}",
         "host_generation": generation,
         "renderer_instance": str(uuid.uuid4()),
         "channel_id": str(uuid.uuid4()),
@@ -1280,8 +1310,9 @@ def _fenric_build_permission_request(child, key, generation, cfg, project_name):
 class FenricBridge:
     """Optional, zero-import host bridge to Fenric for live ACP permission callbacks."""
 
-    def __init__(self):
-        self.cfg, self.status_reason = _load_fenric_config()
+    def __init__(self, *, vendor="agy"):
+        self.vendor = vendor
+        self.cfg, self.status_reason = _load_fenric_config(vendor)
         self.sessions = {}
         self._exhausted = set()  # ACP permission key -> state dict
 
@@ -1341,7 +1372,9 @@ class FenricBridge:
         pending = child.permissions.get(key)
         if not pending or not pending.get("action_complete") or key not in child._permission_rpcs:
             return
-        request = _fenric_build_permission_request(child, key, generation, self.cfg, project_name)
+        request = _fenric_build_permission_request(
+            child, key, generation, self.cfg, project_name, vendor=self.vendor
+        )
         if request is None:
             return
         parent_sock = child_sock = None

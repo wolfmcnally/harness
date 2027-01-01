@@ -40,6 +40,7 @@ maintenance = _load_sibling("harness_maintenance", "harness_maintenance.py")
 # Public core surface and CLI helpers exposed on harness_api.
 PROTOCOL = core.PROTOCOL
 AGY_DELIVERY_TIMEOUT = 370
+GROK_DELIVERY_TIMEOUT = 370
 OPERATIONS = core.OPERATIONS
 CONTROL_OPERATIONS = core.CONTROL_OPERATIONS
 MAINTENANCE_OPERATIONS = core.MAINTENANCE_OPERATIONS
@@ -129,6 +130,7 @@ def validate(request, h):
         elif type(request.get("dry_run")) is not bool or request.get("target") not in (
             {"vendor": "claude"},
             {"vendor": "agy"},
+            {"vendor": "grok"},
         ):
             raise ValueError("worker-trust-fields")
         elif not request["dry_run"] and (
@@ -152,16 +154,27 @@ def validate(request, h):
     if (
         op in core.PROVIDER_OPERATIONS
         and target
-        and target.get("vendor") not in {"claude", "codex", "agy"}
+        and target.get("vendor") not in {"claude", "codex", "agy", "grok"}
     ):
         raise ValueError("vendor")
     if (
-        target.get("vendor") == "agy" or (op == "activity" and target.get("vendor") == "claude")
+        target.get("vendor") in {"agy", "grok"}
+        or (op == "activity" and target.get("vendor") == "claude")
     ) and "endpoint" in target:
         raise ValueError("target-fields")
-    if op in {"update", "create"} and target.get("vendor") not in {"claude", "codex", "agy"}:
+    if op in {"update", "create"} and target.get("vendor") not in {
+        "claude",
+        "codex",
+        "agy",
+        "grok",
+    }:
         raise ValueError("vendor")
-    if op in core.WORKER_OPERATIONS and target.get("vendor") not in {"claude", "codex", "agy"}:
+    if op in core.WORKER_OPERATIONS and target.get("vendor") not in {
+        "claude",
+        "codex",
+        "agy",
+        "grok",
+    }:
         raise ValueError("vendor")
     if op == "daemon_ensure":
         if target.get("vendor") != "codex" or set(target) != {"vendor", "endpoint"}:
@@ -172,7 +185,7 @@ def validate(request, h):
         except proxy.ProxyUnavailable:
             raise ValueError("endpoint") from None
     elif op not in core.PROVIDER_OPERATIONS:
-        if target.get("vendor") not in {"claude", "codex", "agy"}:
+        if target.get("vendor") not in {"claude", "codex", "agy", "grok"}:
             raise ValueError("vendor")
         if op != "sessions":
             raw = target.get("session_id")
@@ -188,8 +201,10 @@ def validate(request, h):
     if correlation is not None and (not isinstance(correlation, str) or len(correlation) > 200):
         raise ValueError("correlation")
     default_seconds, maximum_seconds = 10, 25
-    if op == "deliver" and target.get("vendor") == "agy":
-        default_seconds = maximum_seconds = AGY_DELIVERY_TIMEOUT
+    if op == "deliver" and target.get("vendor") in {"agy", "grok"}:
+        default_seconds = maximum_seconds = (
+            GROK_DELIVERY_TIMEOUT if target.get("vendor") == "grok" else AGY_DELIVERY_TIMEOUT
+        )
     elif op == "update":
         default_seconds, maximum_seconds = 600, 1800
     elif op == "compact":
@@ -472,6 +487,9 @@ def _capabilities_data(h):
                 "harness_agy.py",
                 "harness_agy_acp.py",
                 "harness_agy_store.py",
+                "harness_grok.py",
+                "harness_grok_acp.py",
+                "harness_grok_store.py",
                 "requirements.txt",
             )
         ),
@@ -495,6 +513,31 @@ def _capabilities_data(h):
                 "inventory",
                 "observe",
                 "reconcile",
+                "sessions",
+                "settings_read",
+                "settings_update",
+                "stop",
+                "trace",
+                "update",
+                "worker_name",
+                "worker_trust",
+                "quiescence",
+                "release_check",
+                "maintenance_plan",
+            ],
+            "grok": [
+                "activity",
+                "cancel",
+                "capabilities",
+                "compact",
+                "compact_status",
+                "create",
+                "context_usage",
+                "deliver",
+                "inventory",
+                "observe",
+                "reconcile",
+                "rename",
                 "sessions",
                 "settings_read",
                 "settings_update",
@@ -542,6 +585,25 @@ def _capabilities_data(h):
                     "resolution": "unavailable-or-external-operator-channel",
                 },
             },
+            "grok": {
+                "transport": "owned-native-ACP",
+                "text": "literal-utf8",
+                "max_prompt_bytes": core.MAX_PROMPT_BYTES,
+                "delivery_timeout_seconds": {
+                    "maximum": GROK_DELIVERY_TIMEOUT,
+                    "default": GROK_DELIVERY_TIMEOUT,
+                },
+                "nonempty": True,
+                "native_receipt": "qualified-whole-native-item-after-verified-append-boundary",
+                "automatic_replay": False,
+                "native_permissions": "never-granted",
+                "pending_permissions": {
+                    "operations": ["observe", "activity"],
+                    "schema": "harness.grok-permissions.v1",
+                    "binding": "session-and-connection-generation",
+                    "resolution": "unavailable-or-external-operator-channel",
+                },
+            },
             "codex": {
                 "transport": "native-rpc",
                 "text": "literal-utf8",
@@ -563,6 +625,7 @@ def _capabilities_data(h):
             "claude": ["claude-pasted-content-v1", "claude-pasted-content-v2"],
             "codex": [],
             "agy": ["agy-user-request-v1"],
+            "grok": ["grok-user-request-v1"],
         },
         "receipt_hashes": {
             "submitted_content_sha256": "sha256-exact-prompt-utf8",
@@ -579,13 +642,20 @@ def _capabilities_data(h):
             "constraints": ["bus-handle"],
             "provider_display_name_duplicates": True,
             "registration_reservation": "caller-owned-before-effects",
-            "trust": "claude-and-agy-exact-cwd-prelaunch-only; caller-managed-directory-attestation",
+            "trust": "claude-agy-and-grok-exact-cwd-prelaunch-only; caller-managed-directory-attestation",
             "approval": "receiving-host-action-time; plan-digest-is-not-permission",
             "qualification": "source-and-isolated-offline-only; no-installed-host-qualification",
         },
         "interactive_claude_delivery": False,
         "features": {
             "agy": {
+                "shared_revival": True,
+                "keyset_sessions": True,
+                "native_discovery_coverage": "per-call-bounded-native-list-and-managed-records",
+                "trust_apply": True,
+                "creation_idempotent": True,
+            },
+            "grok": {
                 "shared_revival": True,
                 "keyset_sessions": True,
                 "native_discovery_coverage": "per-call-bounded-native-list-and-managed-records",
@@ -620,6 +690,17 @@ def _capabilities_data(h):
                 "automatic_replay": False,
                 "native_permissions": "never-granted",
             },
+            "grok": {
+                "transport": "owned-native-ACP",
+                "reads": "live-session-info-or-last-observed-native-options-and-signals; nonstarting",
+                "requires_idle_for_mutation": True,
+                "settings": "advertised-model-and-reasoning-effort-options; native-readback",
+                "uncertain_settings_recovery": "positively-cleaned-same-ID-resume-readback-without-setters",
+                "compact": "owned-frontend-clean-revival-and-native-command-advertisement",
+                "compact_terminal": "independent-native-input-then-compaction-checkpoint",
+                "automatic_replay": False,
+                "native_permissions": "never-granted",
+            },
             "codex": {
                 "transport": "official-cli-proxy",
                 "requires_loaded": True,
@@ -649,6 +730,13 @@ def _capabilities_data(h):
                 "qualified_states": [],
                 "unavailable_reason": "native-title-setter-unadvertised",
                 "rename": False,
+            },
+            "grok": {
+                "transport": "owned-native-ACP",
+                "name_source": "native-ACP-rename-and-summary-title",
+                "qualified_states": ["running-idle", "running-busy", "closed"],
+                "no_op": True,
+                "rename": True,
             },
             "codex": {
                 "transport": "official-cli-proxy",
@@ -701,6 +789,7 @@ def _capabilities_data(h):
                 "claude": ["cli"],
                 "codex": ["cli", "daemon"],
                 "agy": ["cli"],
+                "grok": ["cli"],
             },
             "desktop_updates": "unsupported",
             "dry_run": "metadata-and-help-only-no-updater",
@@ -754,6 +843,13 @@ def handle_request(request, h):
             try:
                 core._agy_module().handle(core._agy_api(), h, request, result, budget)
             except core._agy_module().Unavailable as exc:
+                raise core.Unavailable(str(exc)) from None
+            except h._lock_module().LockUnavailable as exc:
+                raise core.Unavailable(exc.reason) from None
+        elif target.get("vendor") == "grok" and op not in _AGY_GENERIC_OPS:
+            try:
+                core._grok_module().handle(core._agy_api(), h, request, result, budget)
+            except core._grok_module().Unavailable as exc:
                 raise core.Unavailable(str(exc)) from None
             except h._lock_module().LockUnavailable as exc:
                 raise core.Unavailable(exc.reason) from None

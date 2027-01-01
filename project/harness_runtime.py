@@ -94,11 +94,17 @@ def lock_directory():
 
 @contextmanager
 def session_lock(vendor, session_id):
-    agy = _local_api_module().core._agy_module() if vendor == "agy" else None
+    acp_mod = (
+        _local_api_module().core._agy_module()
+        if vendor == "agy"
+        else _local_api_module().core._grok_module()
+        if vendor == "grok"
+        else None
+    )
     try:
         namespace = (
-            agy.Namespace.selected().config
-            if agy is not None
+            acp_mod.Namespace.selected().config
+            if acp_mod is not None
             else claude_home() / "projects"
             if vendor == "claude"
             else codex_home()
@@ -113,7 +119,7 @@ def session_lock(vendor, session_id):
     except _lock_module().LockUnavailable as exc:
         raise HarnessError(exc.reason) from None
     except Exception as exc:
-        if agy is not None and isinstance(exc, agy.Unavailable):
+        if acp_mod is not None and isinstance(exc, acp_mod.Unavailable):
             raise HarnessError(str(exc)) from None
         raise
 
@@ -249,7 +255,7 @@ def cli(harness: str) -> str:
 
 
 def _check_pinned_runtime(harness: str, command: str) -> None:
-    if harness not in {"claude", "codex", "agy"}:
+    if harness not in {"claude", "codex", "agy", "grok"}:
         return
     core = _local_api_module().core
     try:

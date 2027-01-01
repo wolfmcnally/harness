@@ -117,6 +117,7 @@ def _installed_desktop(vendor):
         "claude": (("Claude",), "com.anthropic.claudefordesktop"),
         "codex": (("Codex", "ChatGPT"), "com.openai.codex"),
         "agy": (("Antigravity",), "com.google.antigravity"),
+        "grok": (("Grok Build",), "ai.x.grok-build"),
     }[vendor]
     observation = {
         "version": None,
@@ -406,6 +407,8 @@ def _update(request, h, budget, result):
                         )
                     if component == "daemon" and vendor == "agy":
                         raise _core.Unavailable("agy-daemon-update-unsupported")
+                    if component == "daemon" and vendor == "grok":
+                        raise _core.Unavailable("grok-daemon-update-unsupported")
                     row["before"] = _update_observation(
                         h,
                         vendor,
@@ -669,6 +672,8 @@ def _inventory(request, h, budget, result):
         base = (
             _core._agy_module().Namespace.selected().config
             if vendor == "agy"
+            else _core._grok_module().Namespace.selected().config
+            if vendor == "grok"
             else h.claude_home()
             if vendor == "claude"
             else h.codex_home()
@@ -676,6 +681,8 @@ def _inventory(request, h, budget, result):
         paths = (
             [(base, True)]
             if vendor == "agy"
+            else [(base, True), (base / "sessions", True)]
+            if vendor == "grok"
             else [(base, True), (base / "projects", True)]
             if vendor == "claude"
             else [
@@ -747,7 +754,7 @@ def _inventory(request, h, budget, result):
                     )
                 remaining_rows -= len(rows)
                 provider["skipped"] = page["skipped"]
-                if vendor == "agy":
+                if vendor in {"agy", "grok"}:
                     gaps.extend(page.get("coverage_gaps", []))
                 if page["skipped"]["decompressor_unavailable"]:
                     gaps.append("zstd-unavailable")
@@ -779,6 +786,16 @@ def _activity(request, h, budget, result):
     vendor, sid = request["target"]["vendor"], request["target"]["session_id"]
     if vendor == "agy":
         _core._agy_call(
+            "handle",
+            _core._agy_api(),
+            h,
+            {**request, "operation": "activity"},
+            result,
+            budget,
+        )
+        return
+    if vendor == "grok":
+        _core._grok_call(
             "handle",
             _core._agy_api(),
             h,
@@ -958,6 +975,13 @@ class _NoReleaseRedirect(urllib.request.HTTPRedirectHandler):
 
 def _release_document(vendor, value):
     """Accept only stable full CLI releases from the fixed repository or vendor feed."""
+    if vendor == "grok":
+        if not isinstance(value, str):
+            raise ValueError("release-schema")
+        version = value.strip()
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ValueError("release-identity")
+        return {"tag": version, "version": version, "published_at": None}
     if vendor == "agy":
         if not isinstance(value, dict) or value.get("schemaVersion") != 1:
             raise ValueError("release-schema")
@@ -1000,7 +1024,13 @@ def _release_http(vendor, seconds):
     """Runs only in the owned helper. Parent deadline also bounds DNS and trickle."""
     budget = _core.Budget(seconds)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoReleaseRedirect())
-    accept = "application/json" if vendor == "agy" else "application/vnd.github+json"
+    accept = (
+        "text/plain"
+        if vendor == "grok"
+        else "application/json"
+        if vendor == "agy"
+        else "application/vnd.github+json"
+    )
     request = urllib.request.Request(
         _core.RELEASE_SOURCES[vendor],
         headers={"User-Agent": "Harness-release-check", "Accept": accept},
@@ -1012,7 +1042,10 @@ def _release_http(vendor, seconds):
             raw = stream.read(_core.MAX_LINE + 1)
             if len(raw) > _core.MAX_LINE:
                 raise _core.Unavailable("release-response-limit")
-            release = _release_document(vendor, json.loads(raw.decode("utf-8")))
+            decoded = raw.decode("utf-8")
+            release = _release_document(
+                vendor, decoded if vendor == "grok" else json.loads(decoded)
+            )
             budget.left()
             return {"release": release, "reason": None, "response_bytes": len(raw)}
     except urllib.error.HTTPError as exc:
@@ -1196,6 +1229,8 @@ def _release_rows(request, h, budget, result):
             "distribution": (
                 "vendor-releases-json"
                 if c == "cli" and v == "agy"
+                else "vendor-text-version"
+                if c == "cli" and v == "grok"
                 else "github-release"
                 if c == "cli" and v in _core.RELEASE_SOURCES
                 else None
@@ -1253,6 +1288,8 @@ def _release_rows(request, h, budget, result):
                     if vendor == "claude"
                     else r"codex-cli (\d+\.\d+\.\d+)"
                     if vendor == "codex"
+                    else r"grok (\d+\.\d+\.\d+)(?: \([0-9a-f]+\))?(?: \[[^\]]+\])?"
+                    if vendor == "grok"
                     else r"(\d+\.\d+\.\d+)"
                 )
                 version = re.fullmatch(pattern, raw) if isinstance(raw, str) else None

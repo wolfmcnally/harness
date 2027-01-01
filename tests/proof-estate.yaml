@@ -1404,3 +1404,53 @@ families:
   - project/harness_lock.py
   - project/tests/test_agy.py
   tier: changed
+- admission: Provider-specific security/lifecycle failures require actual falsifying
+    fixtures; no live native call in routine gates.
+  contract: Exact grok TOML folder trust, ACP identity, native rename/info/compaction,
+    shared Fenric bridge, and bounded owned lifecycle.
+  covers:
+  - project/harness_grok.py
+  - project/harness_grok_acp.py
+  - project/harness_grok_store.py
+  - project/harness_agy_acp.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/tests/test_grok.py
+  flake_rate: 0.0
+  id: grok-provider
+  kind: pytest
+  nearest_overlap: Existing provider proofs use different native wire, trust, and
+    session storage formats.
+  oracle: Isolated fake Grok ACP and Fenric subprocesses, public envelopes, and independently
+    seeded files.
+  replacement_lineage: []
+  risk_class: native-contract
+  selectors:
+  - project/tests/test_grok.py
+  source_paths:
+  - project/harness_grok.py
+  - project/harness_grok_acp.py
+  - project/harness_grok_store.py
+  - project/harness_agy_acp.py
+  - project/harness
+  - project/harness_library.py
+  - project/harness_runtime.py
+  - project/harness_api.py
+  - project/harness_core.py
+  - project/harness_worker.py
+  - project/harness_storage.py
+  - project/harness_providers.py
+  - project/harness_controls.py
+  - project/harness_maintenance.py
+  - project/harness_lock.py
+  - project/tests/test_grok.py
+  tier: changed

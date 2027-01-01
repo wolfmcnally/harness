@@ -1761,6 +1761,24 @@
       "with": "status=\"unavailable\",\n                reason=\"trust-receipt-exists\","
     }
   },
+  "pytest:project/tests/test_grok.py::GrokTests::test_grok_acp_lifecycle_controls_and_fenric_bridge": {
+    "defect": "GrokACP.resolve_permission allows persistent allow_always options instead of restricting selection to offered one-shot allow_once/reject_once options.",
+    "expect": "AssertionError",
+    "plant": {
+      "path": "project/harness_grok_acp.py",
+      "replace": "if opt.get(\"optionId\") == option_id and opt.get(\"kind\") in {\"allow_once\", \"reject_once\"}",
+      "with": "if opt.get(\"optionId\") == option_id and opt.get(\"kind\") in {\"allow_once\", \"allow_always\", \"reject_once\"}"
+    }
+  },
+  "pytest:project/tests/test_grok.py::GrokTests::test_grok_trust_release_check_inventory_and_update": {
+    "defect": "Grok daemon update component is not refused with grok-daemon-update-unsupported.",
+    "expect": "AssertionError",
+    "plant": {
+      "path": "project/harness_maintenance.py",
+      "replace": "if component == \"daemon\" and vendor == \"grok\":\n                        raise _core.Unavailable(\"grok-daemon-update-unsupported\")",
+      "with": "if component == \"daemon\" and vendor == \"grok\":\n                        raise _core.Unavailable(\"grok-daemon-wrong-reason\")"
+    }
+  },
   "pytest:project/tests/test_offline.py::CodexFlagsTests::test_codex_creation_refuses_unsafe_effort_before_any_process": {
     "command": "./bin/test project/tests/test_offline.py::CodexFlagsTests::test_codex_creation_refuses_unsafe_effort_before_any_process -q -n 0",
     "defect": "an unsafe Codex effort reaches creation",
