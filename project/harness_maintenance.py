@@ -418,7 +418,12 @@ def _update(request, h, budget, result):
                     args = ["update"] if component == "cli" else ["app-server", "daemon", "update"]
                     row["route"] = {"argv": [executable, *args], "readiness": "help-observed"}
                     help_text = _core._run(
-                        h, vendor, [*args, "--help"], budget, executable=executable
+                        h,
+                        vendor,
+                        [*args, "--help"],
+                        budget,
+                        merge_stderr=True,
+                        executable=executable,
                     ).decode()
                     if not re.search(r"(?i)\busage:.*\bupdate\b", help_text):
                         raise _core.Unavailable("native-update-help-unverified")

@@ -657,7 +657,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.2.0"},
+                "clientInfo": {"name": "harness", "version": "0.2.1"},
             },
             15,
         )
