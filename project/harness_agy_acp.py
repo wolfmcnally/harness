@@ -657,7 +657,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.2.1"},
+                "clientInfo": {"name": "harness", "version": "0.2.2"},
             },
             15,
         )
@@ -1353,10 +1353,12 @@ class FenricBridge:
                     self.cfg["python"],
                     "-I",
                     "-B",
-                    "-m",
-                    "fenric",
-                    "interact",
-                    "--channel-fd",
+                    "-c",
+                    (
+                        "import socket, sys; "
+                        "from fenric.interaction import run_integrated; "
+                        "run_integrated(socket.socket(fileno=int(sys.argv[1])))"
+                    ),
                     str(child_sock.fileno()),
                 ],
                 stdin=subprocess.DEVNULL,

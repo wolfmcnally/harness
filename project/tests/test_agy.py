@@ -3101,7 +3101,7 @@ class AgyTests(unittest.TestCase):
                 {
                     "protocolVersion": 1,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "harness", "version": "0.2.1"},
+                    "clientInfo": {"name": "harness", "version": "0.2.2"},
                 },
                 "initialize must identify harness honestly with empty clientCapabilities",
             )
@@ -3981,7 +3981,8 @@ class AgyTests(unittest.TestCase):
                 fake_fenric = self.root / "fake_fenric.py"
                 fake_fenric.write_text(
                     "import json, os, socket, struct, sys, time\n"
-                    "fd = int(sys.argv[sys.argv.index('--channel-fd') + 1])\n"
+                    "assert any('run_integrated' in a for a in sys.argv)\n"
+                    "fd = int(sys.argv[-1])\n"
                     "sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)\n"
                     "def rd():\n"
                     "    n = struct.unpack('>I', sock.recv(4))[0]\n"
