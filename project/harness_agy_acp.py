@@ -657,7 +657,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.2.2"},
+                "clientInfo": {"name": "harness", "version": "0.2.3"},
             },
             15,
         )
@@ -1282,7 +1282,8 @@ class FenricBridge:
 
     def __init__(self):
         self.cfg, self.status_reason = _load_fenric_config()
-        self.sessions = {}  # ACP permission key -> state dict
+        self.sessions = {}
+        self._exhausted = set()  # ACP permission key -> state dict
 
     def sockets(self):
         return [entry["sock"] for entry in self.sessions.values() if entry.get("sock") is not None]
@@ -1335,7 +1336,7 @@ class FenricBridge:
             self._close_entry(key, invalidate_reason=reason)
 
     def _start_for(self, child, key, generation, project_name):
-        if self.cfg is None or key in self.sessions:
+        if self.cfg is None or key in self.sessions or key in self._exhausted:
             return
         pending = child.permissions.get(key)
         if not pending or not pending.get("action_complete") or key not in child._permission_rpcs:
@@ -1348,6 +1349,11 @@ class FenricBridge:
         try:
             parent_sock, child_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
             os.set_inheritable(child_sock.fileno(), True)
+            fenric_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in {"__PYVENV_LAUNCHER__", "VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"}
+            }
             proc = subprocess.Popen(
                 [
                     self.cfg["python"],
@@ -1364,6 +1370,7 @@ class FenricBridge:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                env=fenric_env,
                 pass_fds=(child_sock.fileno(),),
                 start_new_session=True,
             )
@@ -1520,13 +1527,16 @@ class FenricBridge:
     def sync(self, child, generation, project_name):
         """Start Fenric for new complete permissions, process frames, and clean stale ones."""
         changed = False
+        for key in list(self._exhausted):
+            if key not in child.permissions:
+                self._exhausted.discard(key)
         for key in list(self.sessions):
             if key not in child.permissions:
                 self._close_entry(key, invalidate_reason="host-resolved")
                 changed = True
         if self.cfg is not None:
             for key in list(child.permissions):
-                if key not in self.sessions:
+                if key not in self.sessions and key not in self._exhausted:
                     self._start_for(child, key, generation, project_name)
                     if key in self.sessions:
                         changed = True
@@ -1537,6 +1547,7 @@ class FenricBridge:
             if self._consume_frames(child, key, entry):
                 changed = True
             if entry["failed"] or (entry["process"].poll() is not None and not entry["buffer"]):
+                self._exhausted.add(key)
                 if not entry["settled"]:
                     self.status_reason = "fenric-unavailable"
                 self._close_entry(key)
