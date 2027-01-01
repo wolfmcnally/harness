@@ -3101,7 +3101,7 @@ class AgyTests(unittest.TestCase):
                 {
                     "protocolVersion": 1,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "harness", "version": "0.2.3"},
+                    "clientInfo": {"name": "harness", "version": "0.2.4"},
                 },
                 "initialize must identify harness honestly with empty clientCapabilities",
             )
@@ -3981,7 +3981,7 @@ class AgyTests(unittest.TestCase):
                 fake_fenric = self.root / "fake_fenric.py"
                 fake_fenric.write_text(
                     "import json, os, socket, struct, sys, time\n"
-                    "assert '__PYVENV_LAUNCHER__' not in os.environ\n"
+                    "assert '__PYVENV_LAUNCHER__' not in os.environ and os.environ.get('TERM')\n"
                     "assert any('run_integrated' in a for a in sys.argv)\n"
                     "fd = int(sys.argv[-1])\n"
                     "sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)\n"

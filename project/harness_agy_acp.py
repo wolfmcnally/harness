@@ -657,7 +657,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.2.3"},
+                "clientInfo": {"name": "harness", "version": "0.2.4"},
             },
             15,
         )
@@ -1354,6 +1354,7 @@ class FenricBridge:
                 for k, v in os.environ.items()
                 if k not in {"__PYVENV_LAUNCHER__", "VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"}
             }
+            fenric_env.setdefault("TERM", "dumb")
             proc = subprocess.Popen(
                 [
                     self.cfg["python"],
