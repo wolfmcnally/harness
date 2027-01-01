@@ -105,6 +105,7 @@ PROVIDER_OPERATIONS = (
 RELEASE_SOURCES = {
     "claude": "https://api.github.com/repos/anthropics/claude-code/releases/latest",
     "codex": "https://api.github.com/repos/openai/codex/releases/latest",
+    "agy": "https://antigravity.google/api/releases.json",
 }
 
 

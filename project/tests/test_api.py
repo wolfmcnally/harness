@@ -322,6 +322,12 @@ class MaintenanceTests(ApiCase):
         self.assertEqual(len(scope["digest"]), 64)
 
     def release_value(self, vendor="codex"):
+        if vendor == "agy":
+            return {
+                "$schema": "https://antigravity.google/schemas/v1/releases.json",
+                "schemaVersion": 1,
+                "latest": {"cli": {"version": "1.2.3", "date": "2026-11-10"}},
+            }
         repo, tag = (
             ("openai/codex", "rust-v1.2.3")
             if vendor == "codex"
@@ -351,7 +357,7 @@ class MaintenanceTests(ApiCase):
         return result, stream, opener, build
 
     def test_release_http_binds_repository_schema_proxy_and_size(self):
-        for vendor in ("claude", "codex"):
+        for vendor in ("claude", "codex", "agy"):
             with self.subTest(vendor=vendor):
                 raw = json.dumps(self.release_value(vendor)).encode()
                 result, stream, opener, build = self.http(raw, vendor)
@@ -501,7 +507,13 @@ class MaintenanceTests(ApiCase):
     def test_release_plan_keeps_unknown_versions_impact_and_provider_failures(self):
         def installed(h, vendor, budget):
             return {
-                "version": "codex-cli 1.0.0" if vendor == "codex" else "1.2.3 (Claude Code)",
+                "version": (
+                    "codex-cli 1.0.0"
+                    if vendor == "codex"
+                    else "1.2.3"
+                    if vendor == "agy"
+                    else "1.2.3 (Claude Code)"
+                ),
                 "source": "fake-version",
             }
 
@@ -558,11 +570,12 @@ class MaintenanceTests(ApiCase):
         for explicit in explicit_agy:
             self.assertEqual(
                 (explicit["status"], [row["vendor"] for row in explicit["data"]["components"]]),
-                ("unavailable", ["agy"]),
-                "explicit agy retains its unqualified release row",
+                ("ok", ["agy"]),
+                "explicit agy uses the official releases.json feed",
             )
+            self.assertEqual(explicit["data"]["components"][0]["comparison"], "equal")
             self.assertEqual(
-                explicit["data"]["components"][0]["reason"], "release-source-unqualified"
+                explicit["data"]["components"][0]["distribution"], "vendor-releases-json"
             )
         daemon = next(
             r

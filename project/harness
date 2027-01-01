@@ -6,18 +6,19 @@
     harness rename [claude|codex] SESSION_UUID NAME
     harness stop [claude|codex|agy] SESSION_UUID
     harness cancel agy SESSION_UUID
+    harness permission agy SESSION_UUID
     harness log [claude|codex|agy] [--n LINES] SESSION_UUID
     harness snapshot [claude|codex] [--timeout SECONDS] SESSION_UUID
     harness context [claude|codex|agy] SESSION_UUID
     harness settings [claude|codex|agy] SESSION_UUID [--model MODEL] [--effort EFFORT] [--execution-mode auto]
     harness compact [claude|codex|agy] SESSION_UUID
     harness compact-status [claude|codex|agy] SESSION_UUID <native receipt options>
-    harness attach [claude|codex] SESSION_UUID [--endpoint unix:///PATH]
+    harness attach [claude|codex|agy] SESSION_UUID [--endpoint unix:///PATH]
     harness inventory|sessions|capabilities [claude|codex|agy]
     harness release-check [claude|codex|agy] [--component cli|daemon|desktop]
     harness quiescence [claude|codex|agy] SESSION_UUID... [--endpoint unix:///PATH]
     harness maintenance-plan [claude|codex|agy] [--session SESSION_UUID] [--component cli|daemon|desktop] [--endpoint unix:///PATH]
-    harness update claude|codex [--component cli|daemon | --all] [--dry-run] [--timeout SECONDS] [--max-bytes N]
+    harness update claude|codex|agy [--component cli|daemon | --all] [--dry-run] [--timeout SECONDS] [--max-bytes N]
     harness rpc                      (one bounded harness.v1 JSON request)
                                     (codex snapshot also: [--cols N] [--rows N])
 
@@ -111,6 +112,7 @@ def parse_cli(args: list[str]):
         "rename",
         "stop",
         "cancel",
+        "permission",
         "log",
         "snapshot",
         "context",
@@ -147,7 +149,9 @@ def parse_cli(args: list[str]):
         p.add_argument("--cwd", metavar="PATH")
     elif action == "update":
         if vendor is None:
-            raise HarnessError("update requires claude or codex immediately after the subcommand")
+            raise HarnessError(
+                "update requires claude, codex or agy immediately after the subcommand"
+            )
         selection = p.add_mutually_exclusive_group()
         selection.add_argument("--component", action="append", choices=("cli", "daemon"))
         selection.add_argument("--all", action="store_true")
@@ -245,7 +249,7 @@ def _cli_new(vendor: str, args) -> int:
 
 def _cli_update(vendor: str, args) -> int:
     components = (
-        (["cli"] if vendor == "claude" else ["cli", "daemon"])
+        (["cli"] if vendor in {"claude", "agy"} else ["cli", "daemon"])
         if args.all
         else args.component or ["cli"]
     )

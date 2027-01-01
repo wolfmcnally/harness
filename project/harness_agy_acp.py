@@ -15,6 +15,7 @@ import selectors
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -173,6 +174,8 @@ class ACP:
         self.next_id = 0
         self.pending = {}
         self.permissions = {}
+        self._permission_rpcs = {}
+        self.elicitations = {}
         self.tool_calls = {}
         self.cancelling = False
         self.writing = False
@@ -325,7 +328,8 @@ class ACP:
                 for field in ("rawInput", "content", "locations")
             )
         )
-        self.permissions[key] = {
+        auto_review = _extract_auto_review(params, action)
+        entry = {
             "request_id": key if len(encode(key)) <= 1024 else None,
             "request_sha256": digest(value),
             "callback": params if len(encode(params)) <= MAX_ACTION_BYTES else None,
@@ -333,12 +337,72 @@ class ACP:
             "action_complete": complete,
             "observed_at": now(),
         }
+        if auto_review is not None and len(encode(auto_review)) <= MAX_ACTION_BYTES:
+            entry["auto_review"] = auto_review
+        self.permissions[key] = entry
+        self._permission_rpcs[key] = value
 
-    def permission_observation(self, generation):
+    def elicitation(self, value):
+        key, params = value["id"], value.get("params", {})
+        if key in self.elicitations or len(self.elicitations) >= MAX_PENDING:
+            raise Unavailable("agy-permission-limit-or-duplicate")
+        self.elicitations[key] = {
+            "request_id": key if len(encode(key)) <= 1024 else None,
+            "method": value["method"],
+            "request_sha256": digest(value),
+            "params": params if len(encode(params)) <= MAX_ACTION_BYTES else None,
+            "observed_at": now(),
+        }
+
+    def resolve_permission(self, request_id, request_sha256, option_id):
+        """Consume one still-pending permission callback with an offered one-shot option."""
+        if request_id not in self.permissions:
+            raise Unavailable("agy-permission-not-pending")
+        pending = self.permissions[request_id]
+        if (
+            pending.get("request_sha256") != request_sha256
+            or not pending.get("action_complete")
+            or not isinstance(pending.get("callback"), dict)
+        ):
+            raise Unavailable("agy-permission-custody-mismatch")
+        options = pending["callback"].get("options", [])
+        matched = [
+            opt
+            for opt in options
+            if opt.get("optionId") == option_id and opt.get("kind") in {"allow_once", "reject_once"}
+        ]
+        if len(matched) != 1:
+            raise Unavailable("agy-permission-option-unavailable")
+        self.permissions.pop(request_id)
+        self._permission_rpcs.pop(request_id, None)
+        self.write(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"outcome": {"outcome": "selected", "optionId": option_id}},
+            }
+        )
+        return matched[0]
+
+    def permission_observation(self, generation, fenric=None):
         rows = []
-        for pending in self.permissions.values():
-            rows.append(dict(pending))
-        return {
+        has_availability = False
+        for key, pending in self.permissions.items():
+            row = dict(pending)
+            if fenric is not None:
+                avail = fenric.availability_for(key)
+                if avail is not None:
+                    row["availability"] = dict(avail)
+                    has_availability = True
+            rows.append(row)
+        resolution = "external-operator-channel" if has_availability else "unavailable"
+        if has_availability:
+            reason = "fenric-remote-available"
+        elif fenric is not None and fenric.status_reason:
+            reason = fenric.status_reason
+        else:
+            reason = "authenticated-human-route-unavailable"
+        result = {
             "schema": "harness.agy-permissions.v1",
             "session_id": self.session_id,
             "generation": generation,
@@ -346,10 +410,13 @@ class ACP:
             "observed_count": len(rows),
             "omitted_count": 0,
             "requests": rows,
-            "resolution": "unavailable",
-            "reason": "authenticated-human-route-unavailable",
+            "resolution": resolution,
+            "reason": reason,
             "observed_at": now(),
         }
+        if self.elicitations:
+            result["elicitations"] = [dict(row) for row in self.elicitations.values()]
+        return result
 
     def drain_cancel(self):
         if not self.cancelling or self.writing or self.draining_cancel or self.write_closed:
@@ -365,9 +432,22 @@ class ACP:
                     {"jsonrpc": "2.0", "id": key, "result": {"outcome": {"outcome": "cancelled"}}}
                 )
                 del self.permissions[key]
+                self._permission_rpcs.pop(key, None)
+            while self.elicitations:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("agy-cancel-drain-deadline")
+                key = next(iter(self.elicitations))
+                self.write(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": key,
+                        "error": {"code": -32800, "message": "cancelled"},
+                    }
+                )
+                del self.elicitations[key]
         finally:
             self.draining_cancel = False
-        if not self.permissions and not self.has_active_prompt():
+        if not self.permissions and not self.elicitations and not self.has_active_prompt():
             self.cancelling = False
 
     def has_active_prompt(self):
@@ -502,7 +582,11 @@ class ACP:
                         if type(value["id"]) not in {int, str}:
                             raise Unavailable("agy-invalid-native-request-id")
                         self.permission(value)
-                    elif value["method"] != "session/update" or "id" in value:
+                    elif "id" in value and isinstance(value["method"], str) and value["method"]:
+                        if type(value["id"]) not in {int, str}:
+                            raise Unavailable("agy-invalid-native-request-id")
+                        self.elicitation(value)
+                    elif value["method"] != "session/update":
                         raise Unavailable("agy-server-method-unavailable")
                     if value["method"] == "session/update":
                         self.observe_update(params.get("update"))
@@ -573,7 +657,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.1.4"},
+                "clientInfo": {"name": "harness", "version": "0.2.0"},
             },
             15,
         )
@@ -968,3 +1052,491 @@ def settings_readback(child, fields):
             raise Unavailable("agy-settings-readback-unresolved")
         selected[field] = value
     return selected
+
+
+def _extract_auto_review(params, action):
+    for container in (params, action):
+        if not isinstance(container, dict):
+            continue
+        meta = container.get("_meta")
+        if isinstance(meta, dict):
+            antigravity = meta.get("antigravity")
+            if isinstance(antigravity, dict) and antigravity.get("autoReview") is not None:
+                return antigravity["autoReview"]
+    return None
+
+
+def _fenric_config_path():
+    explicit = os.environ.get("HARNESS_AGY_FENRIC_CONFIG")
+    if explicit:
+        return Path(explicit).expanduser()
+    state = os.environ.get("HARNESS_STATE_DIR")
+    if state:
+        return Path(state).expanduser() / "agy-fenric.json"
+    return Path.home() / ".local" / "state" / "harness" / "agy-fenric.json"
+
+
+def _load_fenric_config():
+    """Read optional owner-only Fenric host config. Absence returns (None, None)."""
+    path = _fenric_config_path()
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        return None, "fenric-config-unavailable"
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_size > 65536
+        ):
+            return None, "fenric-config-unsafe"
+        raw = os.read(fd, 65537)
+    finally:
+        os.close(fd)
+    try:
+        cfg = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+    except (ValueError, UnicodeError):
+        return None, "fenric-config-invalid"
+    if (
+        not isinstance(cfg, dict)
+        or cfg.get("schema") != "harness.agy-fenric.v1"
+        or not isinstance(cfg.get("python"), str)
+        or not Path(cfg["python"]).is_absolute()
+        or not Path(cfg["python"]).is_file()
+        or not isinstance(cfg.get("host_label"), str)
+        or not cfg["host_label"].strip()
+        or not isinstance(cfg.get("expected_remote_login"), str)
+        or not cfg["expected_remote_login"].strip()
+        or not isinstance(cfg.get("principal_policy"), str)
+        or not cfg["principal_policy"].strip()
+    ):
+        return None, "fenric-config-invalid"
+    lifetime = cfg.get("lifetime_ms", 540_000)
+    allow_local = cfg.get("allow_local_surface", False)
+    if (
+        type(lifetime) is not int
+        or not 1_000 <= lifetime <= 3_600_000
+        or type(allow_local) is not bool
+    ):
+        return None, "fenric-config-invalid"
+    return {
+        "python": cfg["python"],
+        "host_label": cfg["host_label"],
+        "expected_remote_login": cfg["expected_remote_login"],
+        "principal_policy": cfg["principal_policy"],
+        "lifetime_ms": lifetime,
+        "allow_local_surface": allow_local,
+    }, None
+
+
+def _fenric_write_frame(sock, message):
+    body = encode(message)
+    frame = struct.pack(">I", len(body)) + body
+    sock.setblocking(True)
+    sock.settimeout(2.0)
+    try:
+        sock.sendall(frame)
+    finally:
+        sock.setblocking(False)
+
+
+def _fenric_build_permission_request(child, key, generation, cfg, project_name):
+    pending = child.permissions[key]
+    rpc = child._permission_rpcs[key]
+    params = pending["callback"]
+    action = pending["action"]
+    options = params["options"]
+    one_shot = [opt for opt in options if opt["kind"] in {"allow_once", "reject_once"}]
+    if not one_shot:
+        return None
+    choices = [opt["optionId"] for opt in one_shot]
+    summary = {
+        k: action[k]
+        for k in ("title", "kind", "rawInput", "content", "locations")
+        if action.get(k) not in (None, {}, [], "")
+    }
+    lines = [
+        "Antigravity requests a decision for exactly one pending tool call.",
+        "Action (untrusted action data):",
+        encode(summary).decode("utf-8"),
+    ]
+    auto_review = _extract_auto_review(params, action)
+    if auto_review is not None:
+        lines.extend(["Auto-review escalation metadata:", encode(auto_review).decode("utf-8")])
+    lines.extend(
+        [
+            "Allowing runs this exact action once with unchanged input. "
+            "No future permissions are granted.",
+            "The complete original request remains available in Technical details below.",
+        ]
+    )
+    if any(opt["kind"] in {"allow_always", "reject_always"} for opt in options):
+        lines.append(
+            "Session-wide or persistent alternatives are information only; "
+            "they cannot be selected here."
+        )
+    spec = {
+        "verb": "ask",
+        "title": "Approve exactly one pending action",
+        "message": "\n".join(lines),
+        "questions": [
+            {
+                "id": "decision",
+                "prompt": "Choose what happens to this action",
+                "kind": "choice",
+                "options": [
+                    {
+                        "id": opt["optionId"],
+                        "label": opt["name"],
+                        "detail": (
+                            "Allow this exact action once."
+                            if opt["kind"] == "allow_once"
+                            else "Reject this action once."
+                        ),
+                    }
+                    for opt in one_shot
+                ],
+            }
+        ],
+    }
+    issued = int(time.time() * 1000)
+    expires = issued + cfg["lifetime_ms"]
+    hostname = socket.gethostname()
+    allowed_surfaces = ["local", "remote"] if cfg["allow_local_surface"] else ["remote"]
+    expected = [
+        {
+            "surface": "remote",
+            "observed_subject": cfg["expected_remote_login"],
+            "authentication_basis": "tailscale_user_login",
+            "node": hostname,
+            "session": None,
+        }
+    ]
+    if cfg["allow_local_surface"]:
+        expected.insert(
+            0,
+            {
+                "surface": "local",
+                "observed_subject": str(os.getuid()),
+                "authentication_basis": "local_process_uid",
+                "node": hostname,
+                "session": None,
+            },
+        )
+    context = {
+        "protocol": "fenric.operator-response.v1",
+        "interaction_id": str(uuid.uuid4()),
+        "audience": "harness.agy-permission",
+        "host": hostname,
+        "environment": "agy-acp",
+        "project": project_name or "agy",
+        "participant": None,
+        "session": child.session_id,
+        "native": {
+            "harness": "agy",
+            "route": "agy.permission",
+            "method": "session/request_permission",
+            "request_id": key,
+            "thread_id": None,
+            "turn_id": None,
+            "item_id": None,
+            "tool_use_id": action["toolCallId"],
+            "approval_id": None,
+            "started_at_ms": None,
+            "agent_id": None,
+        },
+        "kind": "approval",
+        "original": {"rpc": rpc, "action": action},
+        "response_schema": {"type": "string", "enum": choices},
+        "choices": choices,
+        "scope": {"category": "one-call-tool", "tool": "session/request_permission"},
+        "principal_policy": cfg["principal_policy"],
+        "allowed_surfaces": allowed_surfaces,
+        "issued_at_ms": issued,
+        "expires_at_ms": expires,
+        "destination": None,
+        "presentation": {"mapping": "fenric.agy-permission.v1", "spec": spec},
+        "expected_observations": expected,
+    }
+    transport = {
+        "adapter_instance": "harness-agy",
+        "host_generation": generation,
+        "renderer_instance": str(uuid.uuid4()),
+        "channel_id": str(uuid.uuid4()),
+    }
+    return {
+        "type": "request",
+        "context": context,
+        "decision_digest": digest(context),
+        "transport": transport,
+    }
+
+
+class FenricBridge:
+    """Optional, zero-import host bridge to Fenric for live ACP permission callbacks."""
+
+    def __init__(self):
+        self.cfg, self.status_reason = _load_fenric_config()
+        self.sessions = {}  # ACP permission key -> state dict
+
+    def sockets(self):
+        return [entry["sock"] for entry in self.sessions.values() if entry.get("sock") is not None]
+
+    def availability_for(self, key):
+        entry = self.sessions.get(key)
+        return entry.get("availability") if entry else None
+
+    def _close_entry(self, key, *, invalidate_reason=None):
+        entry = self.sessions.pop(key, None)
+        if not entry:
+            return
+        sock = entry.get("sock")
+        if sock is not None:
+            if invalidate_reason is not None and not entry.get("settled"):
+                try:
+                    _fenric_write_frame(
+                        sock,
+                        {
+                            "type": "invalidate",
+                            "interaction_id": entry["request"]["context"]["interaction_id"],
+                            "transport": entry["request"]["transport"],
+                            "reason": invalidate_reason,
+                        },
+                    )
+                except OSError:
+                    pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+        proc = entry.get("process")
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+            except OSError:
+                pass
+
+    def invalidate(self, key, reason="cancelled"):
+        self._close_entry(key, invalidate_reason=reason)
+
+    def close_all(self, reason="cancelled"):
+        for key in list(self.sessions):
+            self._close_entry(key, invalidate_reason=reason)
+
+    def _start_for(self, child, key, generation, project_name):
+        if self.cfg is None or key in self.sessions:
+            return
+        pending = child.permissions.get(key)
+        if not pending or not pending.get("action_complete") or key not in child._permission_rpcs:
+            return
+        request = _fenric_build_permission_request(child, key, generation, self.cfg, project_name)
+        if request is None:
+            return
+        parent_sock = child_sock = None
+        proc = None
+        try:
+            parent_sock, child_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+            os.set_inheritable(child_sock.fileno(), True)
+            proc = subprocess.Popen(
+                [
+                    self.cfg["python"],
+                    "-I",
+                    "-B",
+                    "-m",
+                    "fenric",
+                    "interact",
+                    "--channel-fd",
+                    str(child_sock.fileno()),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                pass_fds=(child_sock.fileno(),),
+                start_new_session=True,
+            )
+            child_sock.close()
+            child_sock = None
+            _fenric_write_frame(parent_sock, request)
+            parent_sock.setblocking(False)
+            self.sessions[key] = {
+                "process": proc,
+                "sock": parent_sock,
+                "buffer": bytearray(),
+                "request": request,
+                "request_sha256": pending["request_sha256"],
+                "availability": None,
+                "settled": False,
+                "failed": False,
+            }
+        except (OSError, ValueError):
+            self.status_reason = "fenric-unavailable"
+            for sock in (parent_sock, child_sock):
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+
+    def _consume_frames(self, child, key, entry):
+        sock = entry["sock"]
+        buf = entry["buffer"]
+        while True:
+            try:
+                chunk = sock.recv(65536)
+            except BlockingIOError:
+                break
+            except OSError:
+                entry["failed"] = True
+                break
+            if not chunk:
+                entry["failed"] = True
+                break
+            buf.extend(chunk)
+            if len(buf) > 1 << 20:
+                entry["failed"] = True
+                break
+        changed = False
+        while len(buf) >= 4:
+            length = struct.unpack(">I", buf[:4])[0]
+            if not 0 < length <= (1 << 20):
+                entry["failed"] = True
+                break
+            if len(buf) < 4 + length:
+                break
+            raw = bytes(buf[4 : 4 + length])
+            del buf[: 4 + length]
+            try:
+                frame = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+            except (ValueError, UnicodeError):
+                entry["failed"] = True
+                break
+            ftype = frame.get("type")
+            req = entry["request"]
+            ctx = req["context"]
+            if ftype == "availability":
+                if (
+                    frame.get("interaction_id") == ctx["interaction_id"]
+                    and frame.get("transport") == req["transport"]
+                    and frame.get("surface") == "remote"
+                ):
+                    if frame.get("state") == "available" and isinstance(
+                        frame.get("protected_capability"), str
+                    ):
+                        entry["availability"] = {
+                            "schema": "fenric.availability.v1",
+                            "interaction_id": ctx["interaction_id"],
+                            "url": frame["protected_capability"],
+                            "expires_at_ms": ctx["expires_at_ms"],
+                            "host_label": self.cfg["host_label"],
+                        }
+                        changed = True
+                    elif frame.get("state") == "unavailable":
+                        entry["availability"] = None
+                        changed = True
+            elif ftype == "response":
+                resp = frame.get("response")
+                entry["settled"] = True
+                changed = True
+                delivered = False
+                if (
+                    isinstance(resp, dict)
+                    and resp.get("interaction_id") == ctx["interaction_id"]
+                    and resp.get("decision_digest") == req["decision_digest"]
+                    and resp.get("transport") == req["transport"]
+                    and resp.get("expires_at_ms") == ctx["expires_at_ms"]
+                    and int(time.time() * 1000) < ctx["expires_at_ms"]
+                    and resp.get("collection") == "answered"
+                    and isinstance(resp.get("answer"), str)
+                    and resp["answer"] in ctx["choices"]
+                    and self._observation_valid(ctx, resp.get("observation"))
+                ):
+                    try:
+                        child.resolve_permission(key, entry["request_sha256"], resp["answer"])
+                        delivered = True
+                    except Unavailable:
+                        delivered = False
+                common = {
+                    "interaction_id": ctx["interaction_id"],
+                    "decision_digest": req["decision_digest"],
+                    "transport": req["transport"],
+                    "settlement_id": resp.get("settlement_id", "")
+                    if isinstance(resp, dict)
+                    else "",
+                }
+                try:
+                    _fenric_write_frame(
+                        sock, {"type": "worker_receipt", **common, "outcome": "received"}
+                    )
+                    _fenric_write_frame(
+                        sock,
+                        {
+                            "type": "delivery_disposition",
+                            **common,
+                            "native": ctx["native"],
+                            "outcome": "delivered" if delivered else "refused",
+                            "evidence": "callback-return" if delivered else "not-submitted",
+                        },
+                    )
+                except OSError:
+                    pass
+                entry["failed"] = True
+                break
+            elif ftype == "terminal":
+                entry["failed"] = True
+                break
+        return changed
+
+    @staticmethod
+    def _observation_valid(ctx, obs):
+        if not isinstance(obs, dict):
+            return False
+        keys = ("surface", "observed_subject", "authentication_basis", "node", "session")
+        return (
+            {k: obs.get(k) for k in keys} in ctx["expected_observations"]
+            and obs.get("surface") in ctx["allowed_surfaces"]
+            and obs.get("policy_ref") == ctx["principal_policy"]
+            and isinstance(obs.get("observed_at_ms"), int)
+            and ctx["issued_at_ms"] <= obs["observed_at_ms"] < ctx["expires_at_ms"]
+        )
+
+    def sync(self, child, generation, project_name):
+        """Start Fenric for new complete permissions, process frames, and clean stale ones."""
+        changed = False
+        for key in list(self.sessions):
+            if key not in child.permissions:
+                self._close_entry(key, invalidate_reason="host-resolved")
+                changed = True
+        if self.cfg is not None:
+            for key in list(child.permissions):
+                if key not in self.sessions:
+                    self._start_for(child, key, generation, project_name)
+                    if key in self.sessions:
+                        changed = True
+        for key in list(self.sessions):
+            entry = self.sessions.get(key)
+            if entry is None:
+                continue
+            if self._consume_frames(child, key, entry):
+                changed = True
+            if entry["failed"] or (entry["process"].poll() is not None and not entry["buffer"]):
+                if not entry["settled"]:
+                    self.status_reason = "fenric-unavailable"
+                self._close_entry(key)
+                changed = True
+        return changed

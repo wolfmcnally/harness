@@ -14,6 +14,7 @@ import os
 import re
 from pathlib import Path
 import selectors
+import signal
 import socket
 import stat
 import subprocess
@@ -69,6 +70,7 @@ require_mode = _acp.require_mode
 settings_selection = _acp.settings_selection
 settings_readback = _acp.settings_readback
 ACP = _acp.ACP
+FenricBridge = _acp.FenricBridge
 
 Namespace = _store.Namespace
 executable = _store.executable
@@ -753,11 +755,24 @@ def _handle_observation_op(ns, session_id, record, op, request, result):
             "freshness": "last-observed" if usage else "unknown",
         }
     else:
+        inference_model = None
+        inference_observed_at = None
+        try:
+            transcript = native_transcript(ns, session_id, 64)
+            for row in reversed(transcript["records"]):
+                if row.get("type") == "PLANNER_RESPONSE" and isinstance(row.get("model"), str):
+                    inference_model = row["model"]
+                    inference_observed_at = row.get("created_at")
+                    break
+        except (OSError, ValueError, Unavailable):
+            pass
         result["data"]["settings"] = {
             "model": values.get("model"),
             "effort": values.get("thought_level"),
             "execution_mode": values.get("mode"),
             "config_options": options,
+            "inference_model": inference_model,
+            "inference_model_observed_at": inference_observed_at,
             "source": settings.get("source", "native-ACP-settings-unobserved"),
             "observed_at": settings.get("observed_at"),
             "effect_scope": "last_observed_session",
@@ -944,7 +959,7 @@ def _ensure_live_frontend(ns, session_id, record, request, result, budget):
     if op in {"observe", "activity"}:
         activity_result(record, None, result)
         return record, None
-    if op not in {"deliver", "settings_update"}:
+    if op not in {"deliver", "settings_update", "compact"}:
         if op == "stop" and record["frontend"] == "closed":
             return record, None
         result["data"] = {"activity": {"state": "unknown", "source": "frontend-unavailable"}}
@@ -1302,7 +1317,7 @@ def _frontend_deliver_or_compact(ns, sid, child, record, op, command, activity, 
     response.update(dispatch="possible", native_input_confirmed=False, correlation=correlation)
 
 
-def _frontend_dispatch_command(ns, sid, child, record, connection):
+def _frontend_dispatch_command(ns, sid, child, record, connection, fenric=None):
     deadline = time.monotonic() + 2
     response = {
         "nonce": record["nonce"],
@@ -1317,15 +1332,25 @@ def _frontend_dispatch_command(ns, sid, child, record, connection):
     try:
         command = socket_line(connection, deadline)
         child.pump(0)
+        if fenric is not None:
+            fenric.sync(child, record["nonce"], Path(record["cwd"]).name)
         retain_observations(child, record)
         active = child.has_active_prompt()
-        activity = "awaiting_approval" if child.permissions else "executing" if active else "idle"
+        activity = (
+            "awaiting_approval"
+            if (child.permissions or child.elicitations)
+            else "executing"
+            if active
+            else "idle"
+        )
         op = command.get("operation")
         allowed = {"nonce", "operation"} | (
             {"prompt", "correlation"}
             if op == "deliver"
             else {"correlation"}
             if op == "compact"
+            else {"request_id", "request_sha256", "option_id"}
+            if op == "resolve_permission"
             else set(command) & SETTINGS.keys()
             if op == "settings_update"
             else set()
@@ -1333,17 +1358,35 @@ def _frontend_dispatch_command(ns, sid, child, record, connection):
         if (
             set(command) != allowed
             or command.get("nonce") != record["nonce"]
-            or op not in {"status", "deliver", "cancel", "stop", "settings_update", "compact"}
+            or op
+            not in {
+                "status",
+                "deliver",
+                "cancel",
+                "stop",
+                "settings_update",
+                "compact",
+                "resolve_permission",
+            }
         ):
             raise Unavailable("agy-invalid-frontend-request")
         response.update(status="ok", reason="ok", activity=activity, observed_at=now())
         if op in {"deliver", "settings_update", "compact"} and record.get("settings_uncertain"):
             raise Unavailable("agy-settings-outcome-uncertain")
         if op == "status":
-            response["permissions"] = child.permission_observation(record["nonce"])
+            response["permissions"] = child.permission_observation(record["nonce"], fenric=fenric)
             while len(encode(response)) > 65536 and response["permissions"]["requests"]:
                 response["permissions"]["requests"].pop()
                 response["permissions"]["omitted_count"] += 1
+        elif op == "resolve_permission":
+            chosen = child.resolve_permission(
+                command["request_id"], command["request_sha256"], command["option_id"]
+            )
+            if fenric is not None:
+                fenric.invalidate(command["request_id"], reason="host-resolved")
+            response["resolved"] = True
+            response["option"] = chosen
+            response["dispatch"] = "possible"
         elif op == "settings_update":
             _frontend_settings_update(ns, child, record, command, activity, response, state)
         elif op in {"deliver", "compact"}:
@@ -1351,8 +1394,12 @@ def _frontend_dispatch_command(ns, sid, child, record, connection):
                 ns, sid, child, record, op, command, activity, response, state
             )
         elif op == "cancel":
+            if fenric is not None:
+                fenric.close_all("cancelled")
             child.cancel()
         elif op == "stop":
+            if fenric is not None:
+                fenric.close_all("cancelled")
             stopping = True
         reset_idle = op != "status"
     except (OSError, ValueError, Unavailable, TimeoutError) as exc:
@@ -1459,6 +1506,7 @@ def frontend(intent_path):
     cwd = intent["cwd"]
     resuming = intent["session_id"] is not None
     child = listener = loop_selector = record = None
+    fenric = None
     native_spawn_possible = False
     try:
         if resuming:
@@ -1525,10 +1573,26 @@ def frontend(intent_path):
         idle_since = time.monotonic()
         last_saved = last_state = None
         stopping = False
+        fenric = FenricBridge()
+        registered_fenric = set()
+        project_name = Path(cwd).name
         while not stopping:
             if child.process.poll() is not None:
                 raise Unavailable("agy-native-exited")
             child.pump(0)
+            fenric_changed = fenric.sync(child, record["nonce"], project_name)
+            current_fenric = set(fenric.sockets())
+            for stale in registered_fenric - current_fenric:
+                try:
+                    loop_selector.unregister(stale)
+                except (KeyError, ValueError):
+                    pass
+            for fresh in current_fenric - registered_fenric:
+                try:
+                    loop_selector.register(fresh, selectors.EVENT_READ, "fenric")
+                except (KeyError, ValueError):
+                    pass
+            registered_fenric = current_fenric
             for pipe in (child.process.stdout, child.process.stderr):
                 if pipe is not None:
                     try:
@@ -1541,16 +1605,21 @@ def frontend(intent_path):
             completed = retain_observations(child, record)
             active = child.has_active_prompt()
             activity = (
-                "awaiting_approval" if child.permissions else "executing" if active else "idle"
+                "awaiting_approval"
+                if (child.permissions or child.elicitations)
+                else "executing"
+                if active
+                else "idle"
             )
             state_key = (
                 activity,
                 child.event_count,
                 record.get("attempt_count", 0),
                 len(child.permissions),
+                len(child.elicitations),
                 len(child.pending),
             )
-            if last_saved is None or completed or state_key != last_state:
+            if last_saved is None or completed or fenric_changed or state_key != last_state:
                 record.update(
                     events=list(child.events),
                     event_count=child.event_count,
@@ -1564,7 +1633,7 @@ def frontend(intent_path):
                     save(ns, record)
                     last_saved = projection
                 last_state = state_key
-            if active or child.permissions:
+            if active or child.permissions or child.elicitations:
                 idle_since = time.monotonic()
                 wait = 0.25
             else:
@@ -1582,28 +1651,157 @@ def frontend(intent_path):
             connection.setblocking(True)
             with connection:
                 stopping, reset_idle = _frontend_dispatch_command(
-                    ns, sid, child, record, connection
+                    ns, sid, child, record, connection, fenric=fenric
                 )
                 if reset_idle:
                     idle_since = time.monotonic()
+        fenric.close_all("cancelled")
         child.close()
         retain_observations(child, record)
         child = None
         record.update(frontend="closed", cleanup="completed", activity="unknown", observed_at=now())
         save(ns, record)
     except BaseException as exc:
+        if fenric is not None:
+            fenric.close_all("cancelled")
         _frontend_record_failure(
             ns, intent_path, intent, child, record, resuming, native_spawn_possible, exc
         )
         child = None
         raise
     finally:
+        if fenric is not None:
+            fenric.close_all("cancelled")
         if loop_selector:
             loop_selector.close()
         if listener:
             listener.close()
         if child:
             child.close()
+
+
+def attach_session(session_id, budget):
+    """Idle/closed-only interactive takeover via `agy --resume <UUID>`."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise Unavailable("attach-requires-tty")
+    ns = Namespace.selected()
+    with harness_lock.session_lock("agy", session_id, ns.config):
+        try:
+            record = load(ns, session_id)
+        except FileNotFoundError:
+            raise Unavailable("unknown-session") from None
+        try:
+            answer = (
+                None
+                if record["frontend"] in {"closed", "failed"} and record["cleanup"] == "completed"
+                else socket_request(ns, record, "status", min(budget.left(), 2))
+            )
+        except (FileNotFoundError, ConnectionRefusedError):
+            answer = None
+        if answer is not None:
+            if answer.get("activity") != "idle":
+                raise Unavailable("agy-session-active-cannot-attach")
+            socket_request(ns, record, "stop", min(budget.left(), 5))
+            deadline = time.monotonic() + min(budget.left(), 10)
+            while time.monotonic() < deadline:
+                record = load(ns, session_id)
+                if record["frontend"] in {"closed", "failed"}:
+                    break
+                time.sleep(0.02)
+        if record["frontend"] not in {"closed", "failed"} or record["cleanup"] != "completed":
+            raise Unavailable("agy-cleanup-unverified")
+        exe = executable()
+        _require_pinned_runtime(exe)
+        cwd = record["cwd"]
+    budget.left()
+    previous_signals = {}
+    try:
+        for name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
+            sig = getattr(signal, name, None)
+            if sig is not None:
+                previous_signals[sig] = signal.signal(sig, signal.SIG_DFL)
+        os.chdir(cwd)
+        os.execvpe(exe, [exe, "--resume", session_id], os.environ.copy())
+    finally:
+        for sig, previous in previous_signals.items():
+            signal.signal(sig, previous)
+
+
+def resolve_permission_tty(session_id, budget):
+    """CLI-only local-TTY one-shot permission resolver (graceful fallback when Fenric is absent)."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise Unavailable("permission-requires-tty")
+    ns = Namespace.selected()
+    with harness_lock.session_lock("agy", session_id, ns.config):
+        try:
+            record = load(ns, session_id)
+        except FileNotFoundError:
+            raise Unavailable("unknown-session") from None
+        try:
+            status = socket_request(ns, record, "status", min(budget.left(), 2))
+        except (FileNotFoundError, ConnectionRefusedError):
+            raise Unavailable("agy-frontend-unavailable") from None
+        perms = status.get("permissions") or {}
+        requests = perms.get("requests") or []
+        if not requests:
+            raise Unavailable("agy-no-pending-permissions")
+        target = requests[0]
+        if not target.get("action_complete") or not isinstance(target.get("callback"), dict):
+            raise Unavailable("agy-permission-action-incomplete")
+        one_shot = [
+            opt
+            for opt in target["callback"].get("options", [])
+            if opt.get("kind") in {"allow_once", "reject_once"}
+        ]
+        if not one_shot:
+            raise Unavailable("agy-permission-no-oneshot-options")
+        print(f"\nSession: {session_id} ({record['cwd']})", file=sys.stderr)
+        print(f"Request: {target['request_id']} ({target['request_sha256'][:12]})", file=sys.stderr)
+        print(
+            "Action:", json.dumps(target["action"], indent=2, ensure_ascii=False), file=sys.stderr
+        )
+        if target.get("auto_review") is not None:
+            print(
+                "Auto-review:",
+                json.dumps(target["auto_review"], ensure_ascii=False),
+                file=sys.stderr,
+            )
+        for idx, opt in enumerate(one_shot, 1):
+            print(f"  [{idx}] {opt['name']} ({opt['kind']})", file=sys.stderr)
+        print("  [0] Abort without answering", file=sys.stderr)
+        try:
+            with open("/dev/tty", "r", encoding="utf-8") as tty:
+                sys.stderr.write("Select option number: ")
+                sys.stderr.flush()
+                raw = tty.readline().strip()
+        except OSError:
+            raw = input("Select option number: ").strip()
+        if not raw.isdigit():
+            raise Unavailable("agy-permission-aborted")
+        choice_idx = int(raw)
+        if choice_idx == 0:
+            raise Unavailable("agy-permission-aborted")
+        if not 1 <= choice_idx <= len(one_shot):
+            raise Unavailable("agy-permission-invalid-choice")
+        chosen = one_shot[choice_idx - 1]
+        answer = socket_request(
+            ns,
+            record,
+            "resolve_permission",
+            min(budget.left(), 5),
+            request_id=target["request_id"],
+            request_sha256=target["request_sha256"],
+            option_id=chosen["optionId"],
+        )
+        if answer.get("status") != "ok":
+            raise Unavailable(answer.get("reason", "agy-permission-resolve-failed"))
+        return {
+            "status": "ok",
+            "session_id": session_id,
+            "request_id": target["request_id"],
+            "option_id": chosen["optionId"],
+            "kind": chosen["kind"],
+        }
 
 
 if __name__ == "__main__":

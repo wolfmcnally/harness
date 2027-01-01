@@ -221,6 +221,15 @@
       "with": "intent[\"session_id\"] = None"
     }
   },
+  "pytest:project/tests/test_agy.py::AgyTests::test_fenric_bridge_compact_revival_autoreview_attach_and_inference_model": {
+    "defect": "resolve_permission allows persistent allow_always options instead of restricting selection to offered one-shot allow_once/reject_once options.",
+    "expect": "AssertionError",
+    "plant": {
+      "path": "project/harness_agy_acp.py",
+      "replace": "if opt.get(\"optionId\") == option_id and opt.get(\"kind\") in {\"allow_once\", \"reject_once\"}",
+      "with": "if opt.get(\"optionId\") == option_id and opt.get(\"kind\") in {\"allow_once\", \"allow_always\", \"reject_once\"}"
+    }
+  },
   "pytest:project/tests/test_agy.py::AgyTests::test_frontend_saves_native_anchor_and_missing_log_never_blocks_input": {
     "command": "./bin/test -n 0 project/tests/test_agy.py::AgyTests::test_frontend_saves_native_anchor_and_missing_log_never_blocks_input",
     "defect": "Replay the missing-history input in the independent native journal.",

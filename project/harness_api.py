@@ -500,6 +500,7 @@ def _capabilities_data(h):
                 "settings_update",
                 "stop",
                 "trace",
+                "update",
                 "worker_name",
                 "worker_trust",
                 "quiescence",
@@ -538,7 +539,7 @@ def _capabilities_data(h):
                     "operations": ["observe", "activity"],
                     "schema": "harness.agy-permissions.v1",
                     "binding": "session-and-connection-generation",
-                    "resolution": "unavailable",
+                    "resolution": "unavailable-or-external-operator-channel",
                 },
             },
             "codex": {
@@ -614,7 +615,7 @@ def _capabilities_data(h):
                 "requires_idle_for_mutation": True,
                 "settings": "advertised-model-and-thinking-options; native-readback",
                 "uncertain_settings_recovery": "positively-cleaned-same-ID-resume-readback-without-setters",
-                "compact": "running-owned-frontend-and-native-command-advertisement",
+                "compact": "owned-frontend-clean-revival-and-native-command-advertisement",
                 "compact_terminal": "independent-native-input-then-checkpoint",
                 "automatic_replay": False,
                 "native_permissions": "never-granted",
@@ -696,7 +697,11 @@ def _capabilities_data(h):
             "platform": "macos",
             "explicit_provider": True,
             "components": ["cli", "daemon"],
-            "independent_components": {"claude": ["cli"], "codex": ["cli", "daemon"]},
+            "independent_components": {
+                "claude": ["cli"],
+                "codex": ["cli", "daemon"],
+                "agy": ["cli"],
+            },
             "desktop_updates": "unsupported",
             "dry_run": "metadata-and-help-only-no-updater",
             "qualification": {
@@ -721,7 +726,15 @@ def _capabilities_data(h):
 
 
 _AGY_GENERIC_OPS = frozenset(
-    {"capabilities", "worker_name", "inventory", "quiescence", "release_check", "maintenance_plan"}
+    {
+        "capabilities",
+        "worker_name",
+        "inventory",
+        "quiescence",
+        "release_check",
+        "maintenance_plan",
+        "update",
+    }
 )
 
 

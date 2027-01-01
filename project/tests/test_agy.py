@@ -637,7 +637,15 @@ class AgyTests(unittest.TestCase):
             patch.object(
                 self.api.maintenance,
                 "_fetch_release",
-                side_effect=AssertionError("no qualified agy release source"),
+                return_value={
+                    "release": {
+                        "tag": "1.6.7",
+                        "version": "1.6.7",
+                        "published_at": "2026-12-31T00:00:00Z",
+                    },
+                    "reason": None,
+                    "cleanup": "ok",
+                },
             ),
             patch.object(
                 self.agy, "ACP", side_effect=AssertionError("maintenance cannot start a driver")
@@ -655,9 +663,9 @@ class AgyTests(unittest.TestCase):
             )
         component = result["data"]["components"][0]
         self.assertEqual(component["vendor"], "agy")
-        self.assertEqual(component["reason"], "release-source-unqualified")
-        self.assertIsNone(component["source"], "docs are not latest-release evidence")
-        self.assertEqual(component["comparison"], "unknown")
+        self.assertIsNone(component["reason"])
+        self.assertEqual(component["source"], self.api.RELEASE_SOURCES["agy"])
+        self.assertEqual(component["comparison"], "older")
         self.assertIsNone(
             result["data"]["scope"]["quiescent"], "closed frontend cannot prove quiescence"
         )
@@ -3093,13 +3101,25 @@ class AgyTests(unittest.TestCase):
                 {
                     "protocolVersion": 1,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "harness", "version": "0.1.4"},
+                    "clientInfo": {"name": "harness", "version": "0.2.0"},
                 },
                 "initialize must identify harness honestly with empty clientCapabilities",
             )
             created = next(row for row in journal if row.get("method") == "session/new")
             self.assertEqual(created["params"]["mcpServers"], [])
-            with patch.object(self.api.maintenance, "_fetch_release") as fetch:
+            with patch.object(
+                self.api.maintenance,
+                "_fetch_release",
+                return_value={
+                    "release": {
+                        "tag": "1.6.7",
+                        "version": "1.6.7",
+                        "published_at": "2026-12-31T00:00:00Z",
+                    },
+                    "reason": None,
+                    "cleanup": "ok",
+                },
+            ) as fetch:
                 rel = self.call(
                     {
                         "protocol": "harness.v1",
@@ -3108,8 +3128,10 @@ class AgyTests(unittest.TestCase):
                         "components": ["cli"],
                     }
                 )
-            fetch.assert_not_called()
-            self.assertEqual(rel["data"]["components"][0]["reason"], "release-source-unqualified")
+            fetch.assert_called_once()
+            self.assertEqual(
+                rel["data"]["components"][0]["source"], self.api.RELEASE_SOURCES["agy"]
+            )
         finally:
             self.request(sid, "stop")
 
@@ -3855,6 +3877,210 @@ class AgyTests(unittest.TestCase):
             record = self.agy.load(self.ns, sid)
             self.assertEqual(record["executable"]["version"], "1.6.3")
             self.assertEqual(record["required_mode"], "auto")
+        finally:
+            self.request(sid, "stop")
+
+    def test_fenric_bridge_compact_revival_autoreview_attach_and_inference_model(self):
+        self.trust_fixture()
+        (self.home / "transcript-enabled").touch()
+        (self.home / "compact-enabled").touch()
+        record = self.agy.bootstrap(self.ns, str(self.cwd))
+        sid = record["session_id"]
+        try:
+            # 1. Inference model readback from native transcript PLANNER_RESPONSE.
+            logs = self.config / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
+            with logs.open("a") as stream:
+                stream.write(
+                    json.dumps(
+                        {
+                            "step_index": 0,
+                            "created_at": "2026-12-31T20:00:00Z",
+                            "type": "PLANNER_RESPONSE",
+                            "model": "gemini-4-neon-high",
+                            "content": "ok",
+                        }
+                    )
+                    + "\n"
+                )
+            settings = self.request(sid, "settings_read")
+            self.assertEqual(settings["data"]["settings"]["inference_model"], "gemini-4-neon-high")
+            self.assertEqual(
+                settings["data"]["settings"]["inference_model_observed_at"],
+                "2026-12-31T20:00:00Z",
+            )
+
+            # 2. Compact clean-revival after closed frontend.
+            self.request(sid, "deliver", prompt="observations", correlation="obs-1")
+            self.wait_idle(sid, timeout=3)
+            self.assertEqual(self.request(sid, "stop")["cleanup"], "ok")
+            revived_compact = self.request(sid, "compact", correlation="revive-compact-1")
+            self.assertEqual(revived_compact["dispatch"], "not_started")
+            self.assertEqual(revived_compact["reason"], "agy-compact-unadvertised")
+            self.assertEqual(revived_compact["data"]["lifecycle"]["resume"]["outcome"], "confirmed")
+
+            # 3. autoReview extraction, elicitation capture, one-shot resolve_permission, and FenricBridge.
+            child = self.agy.ACP(self.ns, str(self.cwd))
+            try:
+                child.session_id = sid
+                perm_req = {
+                    "jsonrpc": "2.0",
+                    "id": 42,
+                    "method": "session/request_permission",
+                    "params": {
+                        "sessionId": sid,
+                        "toolCall": {"toolCallId": "tc-1", "rawInput": {"cmd": "git status"}},
+                        "options": [
+                            {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+                            {"optionId": "allow-all", "name": "Always", "kind": "allow_always"},
+                            {"optionId": "reject-1", "name": "Reject once", "kind": "reject_once"},
+                        ],
+                        "_meta": {
+                            "antigravity": {
+                                "autoReview": {"decision": "escalate", "reason": "outside-cwd"}
+                            }
+                        },
+                    },
+                }
+                child.permission(perm_req)
+                obs = child.permission_observation("gen-1")
+                self.assertEqual(obs["resolution"], "unavailable")
+                self.assertEqual(
+                    obs["requests"][0]["auto_review"],
+                    {"decision": "escalate", "reason": "outside-cwd"},
+                )
+                # Elicitation captured without crashing.
+                child.elicitation(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": "q-1",
+                        "method": "session/request_elicitation",
+                        "params": {"sessionId": sid, "questions": []},
+                    }
+                )
+                self.assertEqual(len(child.permission_observation("gen-1")["elicitations"]), 1)
+
+                # Persistent option must be refused; one-shot succeeds once and cannot replay.
+                with self.assertRaisesRegex(
+                    self.agy.Unavailable, "agy-permission-option-unavailable"
+                ):
+                    child.resolve_permission(42, obs["requests"][0]["request_sha256"], "allow-all")
+                with patch.object(child, "write") as written:
+                    chosen = child.resolve_permission(
+                        42, obs["requests"][0]["request_sha256"], "allow-1"
+                    )
+                self.assertEqual(chosen["optionId"], "allow-1")
+                self.assertEqual(
+                    written.call_args.args[0]["result"]["outcome"],
+                    {"outcome": "selected", "optionId": "allow-1"},
+                )
+                with self.assertRaisesRegex(self.agy.Unavailable, "agy-permission-not-pending"):
+                    child.resolve_permission(42, obs["requests"][0]["request_sha256"], "allow-1")
+
+                # FenricBridge live socket exchange with a disposable mock Fenric script.
+                child.permission(perm_req)
+                fake_fenric = self.root / "fake_fenric.py"
+                fake_fenric.write_text(
+                    "import json, os, socket, struct, sys, time\n"
+                    "fd = int(sys.argv[sys.argv.index('--channel-fd') + 1])\n"
+                    "sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)\n"
+                    "def rd():\n"
+                    "    n = struct.unpack('>I', sock.recv(4))[0]\n"
+                    "    b = bytearray()\n"
+                    "    while len(b) < n:\n"
+                    "        b.extend(sock.recv(n - len(b)))\n"
+                    "    return json.loads(b.decode())\n"
+                    "def wr(v):\n"
+                    "    d = json.dumps(v, sort_keys=True, separators=(',', ':')).encode()\n"
+                    "    sock.sendall(struct.pack('>I', len(d)) + d)\n"
+                    "req = rd()\n"
+                    "ctx = req['context']\n"
+                    "wr({'type': 'availability', 'interaction_id': ctx['interaction_id'], "
+                    "'transport': req['transport'], 'surface': 'remote', 'state': 'available', "
+                    "'protected_capability': 'https://fenric.tail.ts.net/d/test-token'})\n"
+                    "time.sleep(0.15)\n"
+                    "wr({'type': 'response', 'response': {'protocol': 'fenric.operator-response.v1', "
+                    "'interaction_id': ctx['interaction_id'], 'decision_digest': req['decision_digest'], "
+                    "'transport': req['transport'], 'expires_at_ms': ctx['expires_at_ms'], "
+                    "'settlement_id': 'settle-1', 'collection': 'answered', 'answer': 'allow-1', "
+                    "'observation': {**ctx['expected_observations'][0], 'observation_id': 'obs-1', "
+                    "'observed_at_ms': int(time.time() * 1000), 'policy_ref': ctx['principal_policy']}, "
+                    "'effect': {'outcome': 'not_applicable', 'destination': None, 'filled': [], "
+                    "'skipped': [], 'detail': 'none', 'destination_confirmed': False}}})\n"
+                    "rd(); rd()\n"
+                    "wr({'type': 'terminal', 'interaction_id': ctx['interaction_id'], "
+                    "'transport': req['transport'], 'state': 'closed'})\n"
+                )
+                # Wrapper executable that delegates `-I -B -m fenric interact ...` to fake_fenric.py.
+                wrapper = self.root / "fenric-python"
+                wrapper.write_text(
+                    f"#!{sys.executable}\n"
+                    f"import os, sys\n"
+                    f"os.execv({sys.executable!r}, [{sys.executable!r}, {str(fake_fenric)!r}, *sys.argv[1:]])\n"
+                )
+                wrapper.chmod(0o700)
+                cfg_path = self.root / "agy-fenric.json"
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "schema": "harness.agy-fenric.v1",
+                            "python": str(wrapper),
+                            "host_label": "MAIN",
+                            "expected_remote_login": "wolf@example.com",
+                            "principal_policy": "owner-policy-v1",
+                        }
+                    )
+                )
+                cfg_path.chmod(0o600)
+                with (
+                    patch.dict(os.environ, {"HARNESS_AGY_FENRIC_CONFIG": str(cfg_path)}),
+                    patch.object(child, "write") as written,
+                ):
+                    bridge = self.agy.FenricBridge()
+                    bridge.sync(child, "gen-fenric", "demo")
+                    seen_url = None
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline and 42 in child.permissions:
+                        bridge.sync(child, "gen-fenric", "demo")
+                        pobs = child.permission_observation("gen-fenric", fenric=bridge)
+                        if pobs["resolution"] == "external-operator-channel":
+                            seen_url = pobs["requests"][0]["availability"]["url"]
+                        time.sleep(0.02)
+                    bridge.close_all()
+                self.assertEqual(seen_url, "https://fenric.tail.ts.net/d/test-token")
+                self.assertNotIn(42, child.permissions)
+                self.assertEqual(
+                    written.call_args.args[0]["result"]["outcome"],
+                    {"outcome": "selected", "optionId": "allow-1"},
+                )
+            finally:
+                child.close()
+
+            # 4. Idle/closed-only attach refuses when active, execs --resume when closed.
+            self.assertEqual(self.request(sid, "stop")["cleanup"], "ok")
+            with (
+                patch.object(sys.stdin, "isatty", return_value=True),
+                patch.object(sys.stdout, "isatty", return_value=True),
+                patch.object(os, "chdir") as chdir,
+                patch.object(os, "execvpe") as execvpe,
+            ):
+                self.agy.attach_session(sid, self.api.Budget(5))
+            chdir.assert_called_once_with(str(self.cwd))
+            self.assertEqual(execvpe.call_args.args[1][1:], ["--resume", sid])
+
+            # 5. agy CLI update refuses daemon component.
+            bad_upd = self.call(
+                {
+                    "protocol": "harness.v1",
+                    "operation": "update",
+                    "target": {"vendor": "agy"},
+                    "components": ["daemon"],
+                    "dry_run": True,
+                }
+            )
+            self.assertEqual(bad_upd["status"], "unavailable")
+            self.assertEqual(
+                bad_upd["data"]["update"]["rows"][0]["reason"], "agy-daemon-update-unsupported"
+            )
         finally:
             self.request(sid, "stop")
 

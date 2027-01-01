@@ -42,6 +42,7 @@ _SESSION_ACTIONS = frozenset(
         "rename",
         "stop",
         "cancel",
+        "permission",
         "log",
         "snapshot",
         "context",
@@ -343,8 +344,10 @@ def act_on_session(
         for key, value, minimum, maximum in (("cols", cols, 20, 500), ("rows", rows, 10, 200)):
             if value is not None and (type(value) is not int or not minimum <= value <= maximum):
                 raise HarnessError(f"--{key} must be {minimum} to {maximum}")
-    if action == "attach" and (not _runtime.sys.stdin.isatty() or not _runtime.sys.stdout.isatty()):
-        raise HarnessError("attach requires terminal stdin and stdout")
+    if action in {"attach", "permission"} and (
+        not _runtime.sys.stdin.isatty() or not _runtime.sys.stdout.isatty()
+    ):
+        raise HarnessError(f"{action} requires terminal stdin and stdout")
     with _isolated_operation(reset=True):
         if provider is not None or endpoint is not None:
             # Refuse a cooperating busy target before even read-only vendor setup.
@@ -356,11 +359,21 @@ def act_on_session(
             _runtime, canonical_id, provider, endpoint, budget=budget, action=action
         )
         vendor = binding["vendor"]
-        if action == "cancel" and vendor != "agy":
-            raise HarnessError("cancel is unavailable for this provider")
+        if action in {"cancel", "permission"} and vendor != "agy":
+            raise HarnessError(f"{action} is unavailable for this provider")
         if vendor == "agy":
             if action == "attach":
-                raise HarnessError("agy terminal attach is unavailable")
+                try:
+                    api.core._agy_module().attach_session(canonical_id, budget)
+                except api.core._agy_module().Unavailable as exc:
+                    raise HarnessError(str(exc)) from None
+                return {"vendor": vendor, "session_id": canonical_id}
+            if action == "permission":
+                try:
+                    resolved = api.core._agy_module().resolve_permission_tty(canonical_id, budget)
+                except api.core._agy_module().Unavailable as exc:
+                    raise HarnessError(str(exc)) from None
+                return {"vendor": vendor, "session_id": canonical_id, "result": resolved}
             if action == "compact-status" and (turn_id is not None or item_id is not None):
                 raise HarnessError(
                     "agy compact-status requires --boundary-id; turn/item IDs are Codex-only"

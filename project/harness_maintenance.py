@@ -113,17 +113,10 @@ def _installed_cli(h, vendor, budget):
 
 
 def _installed_desktop(vendor):
-    if vendor == "agy":
-        return {
-            "version": None,
-            "source": None,
-            "observed_at": _core.now(),
-            "reason": "agy-desktop-unqualified",
-            "bundles": [],
-        }
     apps, bundle_id = {
         "claude": (("Claude",), "com.anthropic.claudefordesktop"),
         "codex": (("Codex", "ChatGPT"), "com.openai.codex"),
+        "agy": (("Antigravity",), "com.google.antigravity"),
     }[vendor]
     observation = {
         "version": None,
@@ -411,6 +404,8 @@ def _update(request, h, budget, result):
                         raise _core.Unavailable(
                             "claude-daemon-coupled-to-cli-no-independent-update"
                         )
+                    if component == "daemon" and vendor == "agy":
+                        raise _core.Unavailable("agy-daemon-update-unsupported")
                     row["before"] = _update_observation(
                         h,
                         vendor,
@@ -957,7 +952,26 @@ class _NoReleaseRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _release_document(vendor, value):
-    """Accept only stable full CLI releases from the fixed repository."""
+    """Accept only stable full CLI releases from the fixed repository or vendor feed."""
+    if vendor == "agy":
+        if not isinstance(value, dict) or value.get("schemaVersion") != 1:
+            raise ValueError("release-schema")
+        latest = value.get("latest")
+        cli = latest.get("cli") if isinstance(latest, dict) else None
+        if not isinstance(cli, dict):
+            raise ValueError("release-schema")
+        version = cli.get("version")
+        date = cli.get("date")
+        if (
+            not isinstance(version, str)
+            or not re.fullmatch(r"\d+\.\d+\.\d+", version)
+            or not isinstance(date, str)
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date)
+        ):
+            raise ValueError("release-identity")
+        published = date + "T00:00:00Z"
+        datetime.fromisoformat(published[:-1] + "+00:00")
+        return {"tag": version, "version": version, "published_at": published}
     if (
         not isinstance(value, dict)
         or value.get("draft") is not False
@@ -981,9 +995,10 @@ def _release_http(vendor, seconds):
     """Runs only in the owned helper. Parent deadline also bounds DNS and trickle."""
     budget = _core.Budget(seconds)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoReleaseRedirect())
+    accept = "application/json" if vendor == "agy" else "application/vnd.github+json"
     request = urllib.request.Request(
         _core.RELEASE_SOURCES[vendor],
-        headers={"User-Agent": "Harness-release-check", "Accept": "application/vnd.github+json"},
+        headers={"User-Agent": "Harness-release-check", "Accept": accept},
     )
     try:
         with opener.open(request, timeout=budget.left()) as stream:
@@ -1173,7 +1188,13 @@ def _release_rows(request, h, budget, result):
         {
             "vendor": v,
             "component": c,
-            "distribution": "github-release" if c == "cli" and v in _core.RELEASE_SOURCES else None,
+            "distribution": (
+                "vendor-releases-json"
+                if c == "cli" and v == "agy"
+                else "github-release"
+                if c == "cli" and v in _core.RELEASE_SOURCES
+                else None
+            ),
             "channel": "published" if c == "cli" and v in _core.RELEASE_SOURCES else None,
             "native_channel_suitability": "unknown",
             "source": _core.RELEASE_SOURCES.get(v) if c == "cli" else None,
@@ -1226,6 +1247,8 @@ def _release_rows(request, h, budget, result):
                     r"(\d+\.\d+\.\d+) \(Claude Code\)"
                     if vendor == "claude"
                     else r"codex-cli (\d+\.\d+\.\d+)"
+                    if vendor == "codex"
+                    else r"(\d+\.\d+\.\d+)"
                 )
                 version = re.fullmatch(pattern, raw) if isinstance(raw, str) else None
                 if row["release"] is not None and version:
