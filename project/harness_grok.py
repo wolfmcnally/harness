@@ -82,6 +82,7 @@ native_updates = _store.native_updates
 read_signals = _store.read_signals
 read_summary = _store.read_summary
 read_latest_inference = _store.read_latest_inference
+read_permission_posture = _store.read_permission_posture
 input_boundary = _store.input_boundary
 input_evidence = _store.input_evidence
 compaction_observation = _store.compaction_observation
@@ -779,9 +780,12 @@ def _handle_observation_op(ns, session_id, record, op, request, result, budget):
     observed_at = settings.get("observed_at") or (
         summary.get("updated_at") if isinstance(summary, dict) else None
     )
+    permissions = read_permission_posture(ns, cwd)
     result["data"]["settings"] = {
         "model": model_val,
         "effort": effort_val,
+        "permission_mode": permissions["permission_mode"],
+        "permissions": permissions,
         "config_options": options,
         "inference_model": inference_model,
         "inference_effort": inference_effort,

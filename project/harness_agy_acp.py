@@ -657,7 +657,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.3.1"},
+                "clientInfo": {"name": "harness", "version": "0.3.2"},
             },
             15,
         )
@@ -1169,6 +1169,107 @@ def _fenric_write_frame(sock, message):
         sock.setblocking(False)
 
 
+def _compact_preview(text, limit):
+    multiline = "\n" in text or "\r" in text
+    compact = " ".join(text.split())
+    if len(compact) > limit:
+        return compact[: limit - 1].rstrip() + "…", True
+    return compact, multiline
+
+
+def _acp_permission_presentation(params, action, *, provider_label, metadata_heading, metadata):
+    raw_input = action.get("rawInput")
+    input_dict = raw_input if isinstance(raw_input, dict) else {}
+    meta_dict = metadata if isinstance(metadata, dict) else {}
+
+    title = action.get("title").strip() if isinstance(action.get("title"), str) else ""
+    tool_name = (
+        meta_dict.get("tool_name").strip() if isinstance(meta_dict.get("tool_name"), str) else ""
+    )
+    kind = action.get("kind").strip() if isinstance(action.get("kind"), str) else ""
+
+    description = ""
+    for key in ("description", "explanation", "summary"):
+        val = input_dict.get(key)
+        if isinstance(val, str) and val.strip():
+            description = val.strip()
+            break
+    review_note = ""
+    for key in ("reason", "summary", "message"):
+        val = meta_dict.get(key)
+        if isinstance(val, str) and val.strip():
+            review_note = val.strip()
+            break
+
+    command = ""
+    for key in ("command", "cmd", "CommandLine"):
+        val = input_dict.get(key)
+        if isinstance(val, str) and val.strip():
+            command = val
+            break
+
+    target = ""
+    for key in ("path", "file_path", "target_file", "target_path", "cwd", "url"):
+        val = input_dict.get(key)
+        if isinstance(val, str) and val.strip():
+            target = val.strip()
+            break
+    if not target and isinstance(action.get("locations"), list):
+        for loc in action["locations"]:
+            if isinstance(loc, dict) and isinstance(loc.get("path"), str) and loc["path"].strip():
+                target = loc["path"].strip()
+                break
+            if isinstance(loc, str) and loc.strip():
+                target = loc.strip()
+                break
+
+    lines = [f"{provider_label} requests one-time approval for a pending action."]
+    if title and tool_name and tool_name.lower() not in title.lower():
+        lines.append(f"Action: {title} ({tool_name})")
+    elif title:
+        lines.append(f"Action: {title}")
+    elif tool_name:
+        lines.append(f"Action: {tool_name}")
+    elif kind:
+        lines.append(f"Action: {kind}")
+    if description:
+        preview, _ = _compact_preview(description, 200)
+        lines.append(f"Summary: {preview}")
+    if review_note:
+        preview, _ = _compact_preview(review_note, 200)
+        lines.append(f"Review note: {preview}")
+    if command:
+        preview, clipped = _compact_preview(command, 140)
+        suffix = " (full command in Details below)" if clipped else ""
+        lines.append(f"Command: {preview}{suffix}")
+    elif target:
+        preview, _ = _compact_preview(target, 160)
+        lines.append(f"Target: {preview}")
+    lines.append(
+        "Allowing runs this exact action once with unchanged input. "
+        "No future permissions are granted."
+    )
+    if any(opt["kind"] in {"allow_always", "reject_always"} for opt in params["options"]):
+        lines.append(
+            "Session-wide or persistent alternatives are information only; "
+            "they cannot be selected here."
+        )
+    lines.append("Expand Details below to inspect the exact command, parameters, and full request.")
+
+    summary = {
+        k: action[k]
+        for k in ("title", "kind", "rawInput", "content", "locations")
+        if action.get(k) not in (None, {}, [], "")
+    }
+    detail_parts = []
+    if command:
+        detail_parts.append("Exact command (untrusted action data):\n" + command)
+    detail_parts.append("Action (untrusted action data):\n" + encode(summary).decode("utf-8"))
+    if metadata is not None:
+        detail_parts.append(f"{metadata_heading}\n" + encode(metadata).decode("utf-8"))
+    return "\n".join(lines), "\n\n".join(detail_parts)
+
+
 def _fenric_build_permission_request(child, key, generation, cfg, project_name, *, vendor="agy"):
     pending = child.permissions[key]
     rpc = child._permission_rpcs[key]
@@ -1179,41 +1280,28 @@ def _fenric_build_permission_request(child, key, generation, cfg, project_name, 
     if not one_shot:
         return None
     choices = [opt["optionId"] for opt in one_shot]
-    summary = {
-        k: action[k]
-        for k in ("title", "kind", "rawInput", "content", "locations")
-        if action.get(k) not in (None, {}, [], "")
-    }
+    allow_once_count = sum(1 for opt in one_shot if opt["kind"] == "allow_once")
+    reject_once_count = sum(1 for opt in one_shot if opt["kind"] == "reject_once")
     provider_label = "Grok Build" if vendor == "grok" else "Antigravity"
-    lines = [
-        f"{provider_label} requests a decision for exactly one pending tool call.",
-        "Action (untrusted action data):",
-        encode(summary).decode("utf-8"),
-    ]
     if vendor == "grok":
-        tool_meta = _extract_grok_tool_meta(params, action)
-        if tool_meta is not None:
-            lines.extend(["Tool metadata:", encode(tool_meta).decode("utf-8")])
+        metadata_heading = "Tool metadata:"
+        metadata = _extract_grok_tool_meta(params, action)
     else:
-        auto_review = _extract_auto_review(params, action)
-        if auto_review is not None:
-            lines.extend(["Auto-review escalation metadata:", encode(auto_review).decode("utf-8")])
-    lines.extend(
-        [
-            "Allowing runs this exact action once with unchanged input. "
-            "No future permissions are granted.",
-            "The complete original request remains available in Technical details below.",
-        ]
+        metadata_heading = "Auto-review escalation metadata:"
+        metadata = _extract_auto_review(params, action)
+    message, action_details = _acp_permission_presentation(
+        params,
+        action,
+        provider_label=provider_label,
+        metadata_heading=metadata_heading,
+        metadata=metadata,
     )
-    if any(opt["kind"] in {"allow_always", "reject_always"} for opt in options):
-        lines.append(
-            "Session-wide or persistent alternatives are information only; "
-            "they cannot be selected here."
-        )
     spec = {
         "verb": "ask",
         "title": "Approve exactly one pending action",
-        "message": "\n".join(lines),
+        "message": message,
+        "details": action_details,
+        "details_label": "Details — exact command and action data",
         "questions": [
             {
                 "id": "decision",
@@ -1222,7 +1310,19 @@ def _fenric_build_permission_request(child, key, generation, cfg, project_name, 
                 "options": [
                     {
                         "id": opt["optionId"],
-                        "label": opt["name"],
+                        "label": (
+                            (
+                                "Allow once"
+                                if allow_once_count == 1
+                                else f"Allow once ({opt['name']})"
+                            )
+                            if opt["kind"] == "allow_once"
+                            else (
+                                "Reject once"
+                                if reject_once_count == 1
+                                else f"Reject once ({opt['name']})"
+                            )
+                        ),
                         "detail": (
                             "Allow this exact action once."
                             if opt["kind"] == "allow_once"

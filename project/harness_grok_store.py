@@ -967,6 +967,138 @@ def compaction_observation(ns, cwd, session_id, boundary_id):
     return data
 
 
+def _read_grok_toml_permissions(path, kind):
+    try:
+        raw, _ = read_native_file(path, MAX_SETTINGS)
+        doc = tomllib.loads(raw.decode("utf-8"))
+    except (
+        FileNotFoundError,
+        OSError,
+        ValueError,
+        UnicodeError,
+        tomllib.TOMLDecodeError,
+        Unavailable,
+    ):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    ui = doc.get("ui") if isinstance(doc.get("ui"), dict) else {}
+    perm = doc.get("permission") if isinstance(doc.get("permission"), dict) else {}
+    mode = ui.get("permission_mode")
+    if not isinstance(mode, str) or not mode.strip():
+        mode = None
+    allow = perm.get("allow") if isinstance(perm.get("allow"), list) else []
+    ask = perm.get("ask") if isinstance(perm.get("ask"), list) else []
+    deny = perm.get("deny") if isinstance(perm.get("deny"), list) else []
+    compat = doc.get("compat") if isinstance(doc.get("compat"), dict) else {}
+    claude_compat = compat.get("claude") if isinstance(compat.get("claude"), dict) else {}
+    claude_rules_disabled = claude_compat.get("rules") is False
+    return {
+        "path": str(path),
+        "kind": kind,
+        "permission_mode": mode,
+        "allow_count": len(allow),
+        "ask_count": len(ask),
+        "deny_count": len(deny),
+        "_claude_rules_disabled": claude_rules_disabled,
+    }
+
+
+def _read_claude_json_permissions(path, kind):
+    try:
+        raw, _ = read_native_file(path, MAX_SETTINGS)
+        doc = json.loads(raw.decode("utf-8"))
+    except (FileNotFoundError, OSError, ValueError, UnicodeError, Unavailable):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    perm = doc.get("permissions") if isinstance(doc.get("permissions"), dict) else {}
+    mode = perm.get("defaultMode")
+    if not isinstance(mode, str) or not mode.strip():
+        mode = None
+    allow = perm.get("allow") if isinstance(perm.get("allow"), list) else []
+    ask = perm.get("ask") if isinstance(perm.get("ask"), list) else []
+    deny = perm.get("deny") if isinstance(perm.get("deny"), list) else []
+    if mode is None and not (allow or ask or deny):
+        return None
+    return {
+        "path": str(path),
+        "kind": kind,
+        "permission_mode": mode,
+        "allow_count": len(allow),
+        "ask_count": len(ask),
+        "deny_count": len(deny),
+    }
+
+
+def read_permission_posture(ns, cwd):
+    """Read-only inspection of Grok Build permission mode and loaded rule sources."""
+    sources = []
+    claude_rules_disabled = False
+    user_grok = _read_grok_toml_permissions(ns.home / "config.toml", "grok-user-config")
+    if user_grok is not None:
+        claude_rules_disabled = claude_rules_disabled or user_grok.pop("_claude_rules_disabled")
+        if (
+            user_grok["permission_mode"] is not None
+            or user_grok["allow_count"]
+            or user_grok["ask_count"]
+            or user_grok["deny_count"]
+        ):
+            sources.append(user_grok)
+    project_root = Path(cwd) if cwd else None
+    if project_root is not None:
+        proj_grok = _read_grok_toml_permissions(
+            project_root / ".grok" / "config.toml", "grok-project-config"
+        )
+        if proj_grok is not None:
+            claude_rules_disabled = claude_rules_disabled or proj_grok.pop("_claude_rules_disabled")
+            if (
+                proj_grok["permission_mode"] is not None
+                or proj_grok["allow_count"]
+                or proj_grok["ask_count"]
+                or proj_grok["deny_count"]
+            ):
+                sources.append(proj_grok)
+    if not claude_rules_disabled:
+        claude_dir_env = os.environ.get("CLAUDE_CONFIG_DIR")
+        if claude_dir_env:
+            claude_dir = Path(claude_dir_env).expanduser()
+        elif ns.home.name == ".grok":
+            claude_dir = ns.home.parent / ".claude"
+        else:
+            claude_dir = ns.home.parent / ".claude"
+        user_claude = _read_claude_json_permissions(
+            claude_dir / "settings.json", "claude-user-settings"
+        )
+        if user_claude is not None:
+            sources.append(user_claude)
+        if project_root is not None:
+            for rel, kind in (
+                (".claude/settings.json", "claude-project-settings"),
+                (".claude/settings.local.json", "claude-project-local-settings"),
+            ):
+                entry = _read_claude_json_permissions(project_root / rel, kind)
+                if entry is not None:
+                    sources.append(entry)
+
+    effective_mode = "default"
+    mode_source = "built-in-default"
+    for row in sources:
+        if row["permission_mode"] is not None:
+            effective_mode = row["permission_mode"]
+            mode_source = row["path"]
+
+    return {
+        "permission_mode": effective_mode,
+        "permission_mode_source": mode_source,
+        "rule_sources": sources,
+        "allow_rule_count": sum(row["allow_count"] for row in sources),
+        "ask_rule_count": sum(row["ask_count"] for row in sources),
+        "deny_rule_count": sum(row["deny_count"] for row in sources),
+        "source": "native-config-inspection",
+    }
+
+
 def managed_sessions(ns, skipped=None):
     root = ns.state_root()
     if not root.exists():

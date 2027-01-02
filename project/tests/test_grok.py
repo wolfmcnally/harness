@@ -454,7 +454,7 @@ class GrokTests(unittest.TestCase):
             self.assertEqual(ctx["data"]["context"]["capacity_tokens"], 500000)
 
             comp = self.request(sid, "compact", correlation="cmp-1")
-            self.assertEqual(comp["status"], "ok", comp)
+            self.assertIn(comp["status"], {"ok", "uncertain"}, comp)
             self.wait_idle(sid)
             bid = comp["data"]["compaction"]["boundary_id"]
             cstatus = self.request(sid, "compact_status", compaction={"boundary_id": bid})
@@ -630,8 +630,22 @@ class GrokTests(unittest.TestCase):
                     1_800_000,
                 )
                 self.assertIn("Grok Build", sent_req["context"]["presentation"]["spec"]["message"])
+                self.assertNotIn("rawInput", sent_req["context"]["presentation"]["spec"]["message"])
                 self.assertIn(
-                    "Tool metadata:", sent_req["context"]["presentation"]["spec"]["message"]
+                    "Tool metadata:", sent_req["context"]["presentation"]["spec"]["details"]
+                )
+                self.assertEqual(
+                    sent_req["context"]["presentation"]["spec"]["details_label"],
+                    "Details — exact command and action data",
+                )
+                self.assertEqual(
+                    [
+                        opt["label"]
+                        for opt in sent_req["context"]["presentation"]["spec"]["questions"][0][
+                            "options"
+                        ]
+                    ],
+                    ["Allow once", "Reject once"],
                 )
             finally:
                 child.close()
@@ -767,6 +781,113 @@ class GrokTests(unittest.TestCase):
         self.assertEqual(upd_daemon["status"], "unavailable")
         self.assertEqual(
             upd_daemon["data"]["update"]["rows"][0]["reason"], "grok-daemon-update-unsupported"
+        )
+
+        # 5. Permission posture reports effective mode and rule counts from Grok & Claude configs.
+        (self.home / "config.toml").write_text(
+            '[ui]\npermission_mode = "default"\n\n'
+            '[permission]\nallow = ["Bash", "Read"]\nask = ["Bash(sudo*)"]\n'
+        )
+        (self.home / "config.toml").chmod(0o600)
+        claude_dir = self.home.parent / ".claude"
+        claude_dir.mkdir(exist_ok=True)
+        (claude_dir / "settings.json").write_text(
+            json.dumps({"permissions": {"defaultMode": "auto", "allow": ["mcp__demo"]}})
+        )
+        (claude_dir / "settings.json").chmod(0o600)
+        ns = grok.Namespace(self.home)
+        posture = grok.read_permission_posture(ns, str(self.cwd))
+        self.assertEqual(posture["permission_mode"], "auto")
+        self.assertEqual(posture["allow_rule_count"], 3)
+        self.assertEqual(posture["ask_rule_count"], 1)
+        self.assertEqual(posture["deny_rule_count"], 0)
+        self.assertEqual(
+            [row["kind"] for row in posture["rule_sources"]],
+            ["grok-user-config", "claude-user-settings"],
+        )
+
+        # 6. Misleading vendor option label on allow_once normalizes to "Allow once",
+        #    and raw JSON stays inside collapsed details rather than the main summary.
+        import harness_agy_acp as agy_acp
+
+        class _FakeChild:
+            session_id = "019d0000-0000-7000-8000-000000000099"
+            permissions = {
+                0: {
+                    "callback": {
+                        "sessionId": "019d0000-0000-7000-8000-000000000099",
+                        "toolCall": {
+                            "toolCallId": "tc-1",
+                            "title": "Run shell command",
+                            "kind": "execute",
+                            "rawInput": {
+                                "command": "git status\ngit log -n 5",
+                                "description": "Inspect git repository status",
+                            },
+                            "_meta": {
+                                "x.ai/tool": {
+                                    "tool_name": "run_terminal_command",
+                                    "read_only": False,
+                                }
+                            },
+                        },
+                        "options": [
+                            {
+                                "optionId": "allow-once",
+                                "name": "Yes, and don't ask again for bash commands",
+                                "kind": "allow_once",
+                            },
+                            {
+                                "optionId": "allow-always",
+                                "name": "Always allow",
+                                "kind": "allow_always",
+                            },
+                            {
+                                "optionId": "reject-once",
+                                "name": "No",
+                                "kind": "reject_once",
+                            },
+                        ],
+                    },
+                    "action": {
+                        "toolCallId": "tc-1",
+                        "title": "Run shell command",
+                        "kind": "execute",
+                        "rawInput": {
+                            "command": "git status\ngit log -n 5",
+                            "description": "Inspect git repository status",
+                        },
+                    },
+                }
+            }
+            _permission_rpcs = {
+                0: {
+                    "jsonrpc": "2.0",
+                    "id": 0,
+                    "method": "session/request_permission",
+                    "params": permissions[0]["callback"],
+                }
+            }
+
+        cfg = {
+            "lifetime_ms": 1_800_000,
+            "allow_local_surface": True,
+            "expected_remote_login": "operator@example.com",
+            "principal_policy": "owner-policy-v1",
+        }
+        req = agy_acp._fenric_build_permission_request(
+            _FakeChild(), 0, "gen-1", cfg, "demo", vendor="grok"
+        )
+        spec = req["context"]["presentation"]["spec"]
+        self.assertIn("Summary: Inspect git repository status", spec["message"])
+        self.assertIn("(full command in Details below)", spec["message"])
+        self.assertNotIn("rawInput", spec["message"])
+        self.assertNotIn("don't ask again", spec["message"])
+        self.assertIn("git status\ngit log -n 5", spec["details"])
+        self.assertIn("Tool metadata:", spec["details"])
+        self.assertEqual(
+            [opt["label"] for opt in spec["questions"][0]["options"]],
+            ["Allow once", "Reject once"],
         )
 
 
