@@ -689,7 +689,7 @@ class GrokACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.3.3"},
+                "clientInfo": {"name": "harness", "version": "0.3.4"},
             },
             15,
         )
@@ -915,11 +915,14 @@ class GrokACP:
             if expanded == owned:
                 break
             owned = expanded
-        group = {pid for pid, row in rows.items() if row["group"] == self.process.pid}
-        selected = {pid: rows[pid] for pid in owned | group if pid in rows}
-        return selected, group <= owned and all(
-            row["group"] == self.process.pid for row in selected.values()
+        owned_groups = {rows[pid]["group"] for pid in owned if pid in rows}
+        owned_groups.add(self.process.pid)
+        group_members = {pid for pid, row in rows.items() if row["group"] in owned_groups}
+        selected = {pid: rows[pid] for pid in owned | group_members if pid in rows}
+        safe = group_members <= owned and all(
+            pgid in owned for pgid in owned_groups if pgid in rows or pgid == self.process.pid
         )
+        return selected, safe
 
     def _drain_raw(self, timeout):
         for selected, _ in self.selector.select(max(0.0, timeout)):
@@ -980,17 +983,21 @@ class GrokACP:
                         )
                     else:
                         safe = all(
-                            row["group"] == self.process.pid
+                            row["group"] in initial
                             and pid in initial
                             and row["start"] == initial[pid]["start"]
                             for pid, row in members.items()
                         )
                     if not safe:
                         raise Unavailable("grok-cleanup-custody-unverified")
-                    try:
-                        os.killpg(self.process.pid, sig)
-                    except ProcessLookupError:
-                        pass
+                    target_groups = {row["group"] for row in members.values()}
+                    if self.process.pid in members:
+                        target_groups.add(self.process.pid)
+                    for pgid in sorted(target_groups):
+                        try:
+                            os.killpg(pgid, sig)
+                        except ProcessLookupError:
+                            pass
                     end = time.monotonic() + 3
                     while time.monotonic() < end:
                         self.process.poll()

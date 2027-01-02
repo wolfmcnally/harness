@@ -79,6 +79,7 @@ record_path = _store.record_path
 load = _store.load
 save = _store.save
 native_updates = _store.native_updates
+prompt_history_snapshot = _store.prompt_history_snapshot
 read_signals = _store.read_signals
 read_summary = _store.read_summary
 read_latest_inference = _store.read_latest_inference
@@ -123,15 +124,25 @@ def _require_pinned_runtime(exe=None):
 
 def _authorize_resume_executable(record, exe):
     recorded = record.get("executable")
-    if not isinstance(recorded, dict) or recorded.get("path") != exe:
+    if not isinstance(recorded, dict) or not isinstance(recorded.get("path"), str):
+        raise Unavailable("grok-runtime-changed")
+    prior_path = recorded["path"]
+    if prior_path != exe and not _core._replacement_location_matches(
+        "grok", {prior_path}, Path(exe)
+    ):
         raise Unavailable("grok-runtime-changed")
     pinned = _require_pinned_runtime(exe)
     if pinned is not None:
         return pinned
     try:
-        return _core.verify_executable_provenance("grok", exe)
+        live = _core.verify_executable_provenance("grok", exe)
     except _core.Unavailable:
         raise Unavailable("grok-runtime-changed") from None
+    if (
+        prior_path != exe or (recorded.get("sha256") and live["sha256"] != recorded["sha256"])
+    ) and isinstance(recorded.get("version"), str):
+        live = {**live, "min_version": recorded["version"]}
+    return live
 
 
 def bootstrap(
@@ -158,6 +169,7 @@ def bootstrap(
         verified_runtime = _authorize_resume_executable(predecessor, exe)
         if verified_runtime["path"] != exe or verified_runtime["sha256"] != exe_sha:
             raise Unavailable("grok-runtime-changed")
+        runtime_min_version = verified_runtime.get("min_version")
     else:
         pinned = _require_pinned_runtime(exe)
         if isinstance(pinned, dict) and pinned.get("authentic_replacement"):
@@ -927,7 +939,12 @@ def _handle_trace_or_reconcile(api, ns, session_id, record, op, request, result)
     if uncorrelated is not None:
         result["data"]["uncorrelated_response"] = uncorrelated
     try:
-        native = native_updates(ns, record["cwd"], session_id, request.get("limit", 100))
+        try:
+            native = native_updates(ns, record["cwd"], session_id, request.get("limit", 100))
+        except FileNotFoundError:
+            native = prompt_history_snapshot(
+                ns, record["cwd"], session_id, request.get("limit", 100)
+            )
         result["data"].update(
             native={
                 key: value for key, value in native.items() if key not in {"records", "raw_records"}

@@ -623,13 +623,18 @@ PROVIDER_EXECUTABLE_SPECS = {
     "grok": {
         "team_id": "5Y6N3AJ54S",
         "identifier": "xai-grok-pager",
+        "identifier_re": re.compile(
+            r"^(?:xai-grok-pager|agent-host-\d+\.\d+\.\d+-macos-(?:aarch64|x86_64))$"
+        ),
         "authorities": (
             "Developer ID Application: X.AI Corporation (5Y6N3AJ54S)",
             "Developer ID Certification Authority",
             "Apple Root CA",
         ),
         "version_re": re.compile(
-            r"^(?:grok\s+)?(\d+)\.(\d+)\.(\d+)(?:\s+\([0-9a-f]+\))?(?:\s+\[[^\]]+\])?$"
+            r"^(?:grok\s+)?(\d+)\.(\d+)\.(\d+)"
+            r"(?:\s+\([0-9a-f]+(?:,\s+public\s+\d+\.\d+\.\d+)?\))?"
+            r"(?:\s+\[[^\]]+\])?$"
         ),
     },
 }
@@ -730,9 +735,16 @@ def _validate_provenance_object(vendor, provenance):
     }
     if set(provenance) != expected_keys:
         return False
+    ident = provenance["identifier"]
+    ident_re = spec.get("identifier_re")
+    ident_ok = (
+        isinstance(ident, str) and bool(ident_re.fullmatch(ident))
+        if ident_re is not None
+        else ident == spec["identifier"]
+    )
     return (
         provenance["scheme"] == "macos-codesign-v1"
-        and provenance["identifier"] == spec["identifier"]
+        and ident_ok
         and provenance["team_id"] == spec["team_id"]
         and provenance["authorities"] == list(spec["authorities"])
         and isinstance(provenance["cdhash"], str)
@@ -1096,11 +1108,23 @@ def _versioned_anchor_root(path_str):
 
 
 def _replacement_location_matches(vendor, prior_paths, candidate_resolved):
-    """Require same canonical path (agy/grok) or same owned versioned root (claude/codex)."""
+    """Require same canonical path (agy), same owned downloads dir (grok), or versioned root."""
     cand_str = str(candidate_resolved)
     if cand_str in prior_paths:
         return True
-    if vendor in {"agy", "grok"}:
+    if vendor == "agy":
+        return False
+    if vendor == "grok":
+        for prior in prior_paths:
+            prior_parent = Path(prior).parent
+            if prior_parent.name != "downloads":
+                continue
+            try:
+                anchor_resolved = prior_parent.resolve(strict=True)
+            except OSError:
+                continue
+            if _safe_anchor_dir(anchor_resolved) and candidate_resolved.parent == anchor_resolved:
+                return True
         return False
     for prior in prior_paths:
         anchor = _versioned_anchor_root(prior)
@@ -1120,6 +1144,13 @@ def _read_only_candidate_version(vendor, resolved):
     spec = PROVIDER_EXECUTABLE_SPECS.get(vendor)
     if spec is None:
         return None
+    if vendor == "grok":
+        match = re.fullmatch(
+            r"agent-host-(\d+\.\d+\.\d+)-macos-(?:aarch64|x86_64)",
+            Path(resolved).name,
+        )
+        if match is not None:
+            return match.group(1)
     plist_path = Path(resolved).parent.parent / "Info.plist"
     if plist_path.is_file() and not plist_path.is_symlink():
         try:

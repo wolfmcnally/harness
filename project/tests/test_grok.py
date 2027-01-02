@@ -976,6 +976,150 @@ class GrokTests(unittest.TestCase):
             ["Allow once", "Reject once"],
         )
 
+        # 7. Grok unified binary compatibility: version parsing, strict codesign identifier,
+        #    owned downloads replacement matching, and agent-host storage fallbacks.
+        self.assertEqual(
+            core.parse_provider_version(
+                "grok", "grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]"
+            ),
+            (2, 0, 31),
+        )
+        self.assertEqual(core.version_upgrade_allowed("grok", "1.0.122", "2.0.31"), (True, "ok"))
+        self.assertEqual(
+            core.version_upgrade_allowed("grok", "2.0.31", "1.0.122"),
+            (False, "executable-version-downgrade"),
+        )
+        base_prov = {
+            "scheme": "macos-codesign-v1",
+            "team_id": "5Y6N3AJ54S",
+            "authorities": list(core.PROVIDER_EXECUTABLE_SPECS["grok"]["authorities"]),
+            "cdhash": "a" * 40,
+            "hardened_runtime": True,
+        }
+        self.assertTrue(
+            core._validate_provenance_object("grok", {**base_prov, "identifier": "xai-grok-pager"})
+        )
+        self.assertTrue(
+            core._validate_provenance_object(
+                "grok", {**base_prov, "identifier": "agent-host-2.0.31-macos-aarch64"}
+            )
+        )
+        self.assertFalse(
+            core._validate_provenance_object("grok", {**base_prov, "identifier": "agent-host-evil"})
+        )
+        dl = self.home / "downloads"
+        dl.mkdir(mode=0o755)
+        old_bin = dl / "grok-macos-aarch64"
+        new_bin = dl / "agent-host-2.0.31-macos-aarch64"
+        old_bin.write_bytes(b"old")
+        new_bin.write_bytes(b"new")
+        outside = self.tmp / "agent-host-2.0.31-macos-aarch64"
+        outside.write_bytes(b"out")
+        self.assertTrue(core._replacement_location_matches("grok", {str(old_bin)}, new_bin))
+        self.assertFalse(core._replacement_location_matches("grok", {str(old_bin)}, outside))
+        self.assertEqual(core._read_only_candidate_version("grok", new_bin), "2.0.31")
+
+        # Unified agent-host session storage & prompt_history.jsonl receipt verification.
+        ah_sid = "1e987640-bbb8-4a3c-bf0d-e2cab60a082b"
+        ah_cwd = self.tmp / "unified-ws"
+        ah_cwd.mkdir()
+        ah_dir = self.home / "agent-host" / "sessions" / ah_sid
+        ah_dir.mkdir(parents=True)
+        (ah_dir / "meta.json").write_text(json.dumps({"sessionId": ah_sid, "title": "u-test"}))
+        (ah_dir / "usage.json").write_text(
+            json.dumps(
+                {
+                    "updatedAt": "2027-01-02T08:24:09+00:00",
+                    "session": {
+                        "inputTokens": 20244,
+                        "turnCount": 2,
+                        "primaryModelId": "grok-4.7",
+                    },
+                }
+            )
+        )
+        (ah_dir / "grok-session-tally").write_text(json.dumps({"toolCalls": 1, "compactions": 1}))
+        (ah_dir / "grok-session-effort").write_text("grok-4.7\nlow\n")
+        self.assertEqual(grok.read_summary(ns, str(ah_cwd), ah_sid)["title"], "u-test")
+        sigs = grok.read_signals(ns, str(ah_cwd), ah_sid)
+        self.assertEqual(sigs["contextTokensUsed"], 20244)
+        self.assertEqual(sigs["compactionCount"], 1)
+        self.assertEqual(
+            grok.read_latest_inference(ns, str(ah_cwd), ah_sid),
+            ("grok-4.7", "low", "2027-01-02T08:24:09+00:00"),
+        )
+        boundary = grok.input_boundary(ns, str(ah_cwd), ah_sid)
+        self.assertTrue(boundary["prompt_history"]["absent"])
+        encoded_ah = urllib.parse.quote(str(ah_cwd), safe="-_.~")
+        ph_dir = self.home / "sessions" / encoded_ah
+        ph_dir.mkdir(parents=True, exist_ok=True)
+        ph_file = ph_dir / "prompt_history.jsonl"
+        ph_file.write_text(
+            json.dumps(
+                {
+                    "timestamp": "2027-01-02T08:24:04Z",
+                    "session_id": ah_sid,
+                    "prompt": "unified hello",
+                    "is_bash": False,
+                }
+            )
+            + "\n"
+        )
+        rec_stub = {
+            "attempts": [
+                {
+                    "prompt_sha256": grok._store.hashlib.sha256(b"unified hello").hexdigest(),
+                    "state": "possible",
+                    "correlation": "u-corr-1",
+                    "native_boundary": boundary,
+                }
+            ]
+        }
+        ev = grok.input_evidence(
+            ns,
+            str(ah_cwd),
+            ah_sid,
+            rec_stub,
+            {"prompt": "unified hello", "correlation": "u-corr-1"},
+        )
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(ev[0]["source"], "vendor-prompt-history")
+        self.assertEqual(ev[0]["payload_transform"], "grok-user-request-v1")
+
+        # 8. process_tree accepts owned descendant sub-process-groups (as spawned by unified
+        #    agent-host) while failing closed if a descendant shares an unrelated process group.
+        import subprocess
+        import types
+
+        fake_acp = object.__new__(grok.GrokACP)
+        fake_acp.process = types.SimpleNamespace(pid=100)
+        ps_owned_subgroup = (
+            "  100    50   100 Fri Jan  2 01:00:00 2027 agent-host\n"
+            "  101   100   101 Fri Jan  2 01:00:01 2027 /bin/sh\n"
+            "  102   101   101 Fri Jan  2 01:00:01 2027 node\n"
+        )
+        with patch.object(
+            subprocess,
+            "run",
+            return_value=types.SimpleNamespace(stdout=ps_owned_subgroup, returncode=0),
+        ):
+            members, safe = fake_acp.process_tree()
+        self.assertTrue(safe)
+        self.assertEqual(set(members), {100, 101, 102})
+
+        ps_foreign_group = (
+            "   50     1    50 Fri Jan  2 00:59:00 2027 unrelated\n"
+            "  100    50   100 Fri Jan  2 01:00:00 2027 agent-host\n"
+            "  101   100    50 Fri Jan  2 01:00:01 2027 escaped\n"
+        )
+        with patch.object(
+            subprocess,
+            "run",
+            return_value=types.SimpleNamespace(stdout=ps_foreign_group, returncode=0),
+        ):
+            _, safe_foreign = fake_acp.process_tree()
+        self.assertFalse(safe_foreign)
+
 
 if __name__ == "__main__":
     unittest.main()

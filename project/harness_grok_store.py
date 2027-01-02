@@ -252,6 +252,45 @@ def session_directory(ns, cwd, session_id):
     raise FileNotFoundError(ns.sessions_dir / _encode_cwd_variants(cwd)[0] / session_id)
 
 
+def cwd_directory(ns, cwd):
+    """Locate and verify the safe owner-only per-cwd sessions directory."""
+    identities = []
+    home_info = directory(ns.home)
+    identities.append((ns.home, (home_info.st_dev, home_info.st_ino)))
+    sessions_info = directory(ns.sessions_dir)
+    identities.append((ns.sessions_dir, (sessions_info.st_dev, sessions_info.st_ino)))
+    for encoded in _encode_cwd_variants(cwd):
+        cwd_dir = ns.sessions_dir / encoded
+        if not os.path.lexists(cwd_dir):
+            continue
+        cwd_info = directory(cwd_dir)
+        return cwd_dir, [
+            *identities,
+            (cwd_dir, (cwd_info.st_dev, cwd_info.st_ino)),
+        ]
+    raise FileNotFoundError(ns.sessions_dir / _encode_cwd_variants(cwd)[0])
+
+
+def agent_host_session_directory(ns, session_id):
+    """Locate and verify a Grok unified agent-host session directory."""
+    if str(uuid.UUID(session_id)) != session_id:
+        raise Unavailable("grok-native-identity-mismatch")
+    identities = []
+    home_info = directory(ns.home)
+    identities.append((ns.home, (home_info.st_dev, home_info.st_ino)))
+    ah_root = ns.home / "agent-host"
+    ah_info = directory(ah_root)
+    identities.append((ah_root, (ah_info.st_dev, ah_info.st_ino)))
+    ah_sessions = ah_root / "sessions"
+    ah_sessions_info = directory(ah_sessions)
+    identities.append((ah_sessions, (ah_sessions_info.st_dev, ah_sessions_info.st_ino)))
+    sdir = ah_sessions / session_id
+    if not os.path.lexists(sdir):
+        raise FileNotFoundError(sdir)
+    sdir_info = directory(sdir)
+    return sdir, [*identities, (sdir, (sdir_info.st_dev, sdir_info.st_ino))]
+
+
 def _normalize_update_record(row, index):
     method = row.get("method")
     params = row.get("params") if isinstance(row.get("params"), dict) else {}
@@ -286,10 +325,30 @@ def _normalize_update_record(row, index):
     }
 
 
-def native_updates(ns, cwd, session_id, limit=100, *, boundary=None, anchor=False):
-    """Read an owned session's native updates.jsonl tail; never follow symlinks."""
-    sdir, identities = session_directory(ns, cwd, session_id)
-    path = sdir / "updates.jsonl"
+def _normalize_prompt_history_record(row, index):
+    return {
+        "step_index": index,
+        "created_at": row.get("timestamp") if isinstance(row.get("timestamp"), str) else None,
+        "type": "user_prompt",
+        "method": "prompt_history",
+        "content": row.get("prompt") if isinstance(row.get("prompt"), str) else row,
+        "raw": row,
+    }
+
+
+def _read_append_jsonl(
+    path,
+    identities,
+    session_id,
+    limit=100,
+    *,
+    boundary=None,
+    anchor=False,
+    source="vendor-updates",
+    normalizer=_normalize_update_record,
+    row_filter=None,
+):
+    """Read an append-only native JSONL tail with full-prefix anti-tamper verification."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         before = os.fstat(fd)
@@ -379,22 +438,25 @@ def native_updates(ns, cwd, session_id, limit=100, *, boundary=None, anchor=Fals
         if incomplete:
             body = body[: body.rfind(b"\n") + 1]
         lines = body.splitlines(keepends=True)
-        records, raw_records, offsets = [], [], []
-        selected_lines = lines[:limit] if boundary is not None else lines[-limit:]
-        if boundary is None:
-            offset += sum(len(line) for line in lines[:-limit])
-        for idx, line in enumerate(selected_lines):
+        parsed_rows = []
+        line_offset = offset
+        for line in lines:
             row = json.loads(line, object_pairs_hook=strict_object)
             if not isinstance(row, dict):
                 raise Unavailable("grok-native-updates-invalid")
+            if row_filter is None or row_filter(row):
+                parsed_rows.append((row, line_offset))
+            line_offset += len(line)
+        selected_rows = parsed_rows[:limit] if boundary is not None else parsed_rows[-limit:]
+        records, raw_records, offsets = [], [], []
+        for idx, (row, row_offset) in enumerate(selected_rows):
             raw_records.append(row)
-            records.append(_normalize_update_record(row, idx))
-            offsets.append(offset)
-            offset += len(line)
+            records.append(normalizer(row, idx))
+            offsets.append(row_offset)
         return {
             "records": records,
             "raw_records": raw_records,
-            "source": "vendor-updates",
+            "source": source,
             "session_id": session_id,
             "path": str(path),
             "file_identity": [before.st_dev, before.st_ino],
@@ -402,15 +464,48 @@ def native_updates(ns, cwd, session_id, limit=100, *, boundary=None, anchor=Fals
             "snapshot_bytes": before.st_size,
             "snapshot_sha256": snapshot_sha256,
             "record_offsets": offsets,
-            "prefix_omitted": bool(boundary is None and (start or len(lines) > limit)),
+            "prefix_omitted": bool(boundary is None and (start or len(parsed_rows) > limit)),
             "suffix_omitted": bool(
-                boundary is not None and (end < before.st_size or len(lines) > limit)
+                boundary is not None and (end < before.st_size or len(parsed_rows) > limit)
             ),
             "incomplete_final_row": incomplete and end == before.st_size,
             "observed_at": now(),
         }
     finally:
         os.close(fd)
+
+
+def native_updates(ns, cwd, session_id, limit=100, *, boundary=None, anchor=False):
+    """Read an owned session's native updates.jsonl tail; never follow symlinks."""
+    sdir, identities = session_directory(ns, cwd, session_id)
+    return _read_append_jsonl(
+        sdir / "updates.jsonl",
+        identities,
+        session_id,
+        limit,
+        boundary=boundary,
+        anchor=anchor,
+        source="vendor-updates",
+        normalizer=_normalize_update_record,
+    )
+
+
+def prompt_history_snapshot(ns, cwd, session_id, limit=100, *, boundary=None, anchor=False):
+    """Read Grok unified per-cwd prompt_history.jsonl filtered to one session_id."""
+    if str(uuid.UUID(session_id)) != session_id:
+        raise Unavailable("grok-native-identity-mismatch")
+    cdir, identities = cwd_directory(ns, cwd)
+    return _read_append_jsonl(
+        cdir / "prompt_history.jsonl",
+        identities,
+        session_id,
+        limit,
+        boundary=boundary,
+        anchor=anchor,
+        source="vendor-prompt-history",
+        normalizer=_normalize_prompt_history_record,
+        row_filter=lambda row: row.get("session_id") == session_id,
+    )
 
 
 def read_signals(ns, cwd, session_id):
@@ -420,7 +515,31 @@ def read_signals(ns, cwd, session_id):
         doc = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
         return doc if isinstance(doc, dict) else None
     except (OSError, ValueError, Unavailable):
+        pass
+    try:
+        ah_dir, _ = agent_host_session_directory(ns, session_id)
+    except (OSError, ValueError, Unavailable):
         return None
+    out = {}
+    try:
+        raw, _ = read_native_file(ah_dir / "usage.json", MAX_JSON)
+        usage = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+        sess = usage.get("session") if isinstance(usage, dict) else None
+        if isinstance(sess, dict):
+            if type(sess.get("inputTokens")) is int:
+                out["contextTokensUsed"] = sess["inputTokens"]
+            if type(sess.get("turnCount")) is int:
+                out["turnCount"] = sess["turnCount"]
+    except (OSError, ValueError, Unavailable):
+        pass
+    try:
+        raw, _ = read_native_file(ah_dir / "grok-session-tally", MAX_JSON)
+        tally = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+        if isinstance(tally, dict) and type(tally.get("compactions")) is int:
+            out["compactionCount"] = tally["compactions"]
+    except (OSError, ValueError, Unavailable):
+        pass
+    return out or None
 
 
 def read_summary(ns, cwd, session_id):
@@ -435,11 +554,20 @@ def read_summary(ns, cwd, session_id):
             return None
         return doc
     except (OSError, ValueError, Unavailable):
+        pass
+    try:
+        ah_dir, _ = agent_host_session_directory(ns, session_id)
+        raw, _ = read_native_file(ah_dir / "meta.json", MAX_JSON)
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+        if not isinstance(doc, dict) or doc.get("sessionId") not in (None, session_id):
+            return None
+        return doc
+    except (OSError, ValueError, Unavailable):
         return None
 
 
 def read_latest_inference(ns, cwd, session_id):
-    """Read latest assistant model_id / reasoning_effort from chat_history.jsonl."""
+    """Read latest assistant model_id / reasoning_effort from chat_history or agent-host."""
     try:
         sdir, _ = session_directory(ns, cwd, session_id)
         path = sdir / "chat_history.jsonl"
@@ -483,15 +611,46 @@ def read_latest_inference(ns, cwd, session_id):
                 )
         return None, None, None
     except (OSError, ValueError, Unavailable):
-        return None, None, None
-
-
-def input_boundary(ns, cwd, session_id):
-    """Optional pre-input full-file anchor; supports absent file before first turn."""
+        pass
     try:
-        snapshot = native_updates(ns, cwd, session_id, 1, anchor=True)
+        ah_dir, _ = agent_host_session_directory(ns, session_id)
+    except (OSError, ValueError, Unavailable):
+        return None, None, None
+    model_id = effort = observed = None
+    try:
+        raw, _ = read_native_file(ah_dir / "usage.json", MAX_JSON)
+        usage = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+        if isinstance(usage, dict):
+            sess = usage.get("session")
+            if isinstance(sess, dict) and isinstance(sess.get("primaryModelId"), str):
+                model_id = sess["primaryModelId"] or None
+            if isinstance(usage.get("updatedAt"), str):
+                observed = usage["updatedAt"]
+    except (OSError, ValueError, Unavailable):
+        pass
+    if model_id is None:
+        try:
+            raw, _ = read_native_file(ah_dir / "grok-session-model", 1024)
+            text = raw.decode("utf-8").strip()
+            if text:
+                model_id = text
+        except (OSError, ValueError, Unavailable):
+            pass
+    try:
+        raw, _ = read_native_file(ah_dir / "grok-session-effort", 1024)
+        lines = [ln.strip() for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+        if lines:
+            effort = lines[-1]
+    except (OSError, ValueError, Unavailable):
+        pass
+    return model_id, effort, observed
+
+
+def _prompt_history_boundary(ns, cwd, session_id):
+    try:
+        snapshot = prompt_history_snapshot(ns, cwd, session_id, 1, anchor=True)
         if snapshot["snapshot_sha256"] is None or snapshot["incomplete_final_row"]:
-            raise Unavailable("grok-native-append-boundary-unavailable")
+            return None
         return {
             key: snapshot[key]
             for key in (
@@ -505,7 +664,7 @@ def input_boundary(ns, cwd, session_id):
     except FileNotFoundError:
         encoded = _encode_cwd_variants(cwd)[0]
         return {
-            "path": str(ns.sessions_dir / encoded / session_id / "updates.jsonl"),
+            "path": str(ns.sessions_dir / encoded / "prompt_history.jsonl"),
             "file_identity": None,
             "directory_identities": None,
             "snapshot_bytes": 0,
@@ -514,6 +673,40 @@ def input_boundary(ns, cwd, session_id):
         }
     except (OSError, ValueError, Unavailable):
         return None
+
+
+def input_boundary(ns, cwd, session_id):
+    """Optional pre-input full-file anchor; supports legacy updates and unified prompt_history."""
+    ph = _prompt_history_boundary(ns, cwd, session_id)
+    try:
+        snapshot = native_updates(ns, cwd, session_id, 1, anchor=True)
+        if snapshot["snapshot_sha256"] is None or snapshot["incomplete_final_row"]:
+            raise Unavailable("grok-native-append-boundary-unavailable")
+        result = {
+            key: snapshot[key]
+            for key in (
+                "path",
+                "file_identity",
+                "directory_identities",
+                "snapshot_bytes",
+                "snapshot_sha256",
+            )
+        } | {"absent": False}
+    except FileNotFoundError:
+        encoded = _encode_cwd_variants(cwd)[0]
+        result = {
+            "path": str(ns.sessions_dir / encoded / session_id / "updates.jsonl"),
+            "file_identity": None,
+            "directory_identities": None,
+            "snapshot_bytes": 0,
+            "snapshot_sha256": hashlib.sha256(b"").hexdigest(),
+            "absent": True,
+        }
+    except (OSError, ValueError, Unavailable):
+        return {"prompt_history": ph} if ph is not None else None
+    if ph is not None:
+        result["prompt_history"] = ph
+    return result
 
 
 def _extract_user_messages(session_id, raw_records, offsets):
@@ -584,31 +777,69 @@ def input_evidence(ns, cwd, session_id, record, request):
     if len(candidates) != 1 or not candidates[0].get("native_boundary"):
         return []
     boundary = candidates[0]["native_boundary"]
+    if "path" in boundary:
+        try:
+            snapshot = native_updates(ns, cwd, session_id, 4096, boundary=boundary)
+            if snapshot["suffix_omitted"]:
+                return []
+            matched = []
+            for text, offset, items in _extract_user_messages(
+                session_id, snapshot["raw_records"], snapshot["record_offsets"]
+            ):
+                if text == request["prompt"]:
+                    projection = {
+                        "session_id": session_id,
+                        "path": snapshot["path"],
+                        "file_identity": snapshot["file_identity"],
+                        "byte_offset": offset,
+                        "native_items": items,
+                    }
+                    meta = items[0].get("params", {}).get("update", {}).get("_meta", {})
+                    prompt_id = meta.get("promptId") if isinstance(meta, dict) else None
+                    matched.append(
+                        {
+                            "kind": "user-input",
+                            "session_id": session_id,
+                            "native_item_id": prompt_id if isinstance(prompt_id, str) else None,
+                            "fingerprint": digest(projection),
+                            "source": "vendor-updates",
+                            "submitted_content_sha256": prompt_hash,
+                            "native_text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+                            "payload_transform": "grok-user-request-v1",
+                            "observed_at": snapshot["observed_at"],
+                        }
+                    )
+            return matched if len(matched) == 1 else []
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, Unavailable):
+            return []
+    ph_boundary = boundary.get("prompt_history")
+    if not isinstance(ph_boundary, dict):
+        return []
     try:
-        snapshot = native_updates(ns, cwd, session_id, 4096, boundary=boundary)
+        snapshot = prompt_history_snapshot(ns, cwd, session_id, 4096, boundary=ph_boundary)
         if snapshot["suffix_omitted"]:
             return []
         matched = []
-        for text, offset, items in _extract_user_messages(
-            session_id, snapshot["raw_records"], snapshot["record_offsets"]
-        ):
-            if text == request["prompt"]:
+        for row, offset in zip(snapshot["raw_records"], snapshot["record_offsets"]):
+            text = row.get("prompt")
+            if row.get("session_id") == session_id and text == request["prompt"]:
                 projection = {
                     "session_id": session_id,
                     "path": snapshot["path"],
                     "file_identity": snapshot["file_identity"],
                     "byte_offset": offset,
-                    "native_items": items,
+                    "native_items": [row],
                 }
-                meta = items[0].get("params", {}).get("update", {}).get("_meta", {})
-                prompt_id = meta.get("promptId") if isinstance(meta, dict) else None
+                ts = row.get("timestamp")
                 matched.append(
                     {
                         "kind": "user-input",
                         "session_id": session_id,
-                        "native_item_id": prompt_id if isinstance(prompt_id, str) else None,
+                        "native_item_id": ts if isinstance(ts, str) else None,
                         "fingerprint": digest(projection),
-                        "source": "vendor-updates",
+                        "source": "vendor-prompt-history",
                         "submitted_content_sha256": prompt_hash,
                         "native_text_sha256": hashlib.sha256(text.encode()).hexdigest(),
                         "payload_transform": "grok-user-request-v1",
@@ -907,9 +1138,9 @@ def compaction_observation(ns, cwd, session_id, boundary_id):
     boundary = attempt.get("native_boundary")
     if not boundary or not data["attempted"]:
         return data
+    input_seen = False
     try:
         snapshot = native_updates(ns, cwd, session_id, 4096, boundary=boundary)
-        input_seen = False
         for row, offset in zip(snapshot["raw_records"], snapshot["record_offsets"]):
             params = row.get("params") if isinstance(row.get("params"), dict) else {}
             if params.get("sessionId") not in (None, session_id):
@@ -945,25 +1176,37 @@ def compaction_observation(ns, cwd, session_id, boundary_id):
                     ),
                 )
                 return data
-        before_count = attempt.get("before_compaction_count")
-        if input_seen and type(before_count) is int:
-            signals = read_signals(ns, cwd, session_id)
-            after_count = signals.get("compactionCount") if isinstance(signals, dict) else None
-            if type(after_count) is int and after_count > before_count:
-                data.update(
-                    terminal="completed",
-                    source="native-signals-compaction-count",
-                    checkpoint_fingerprint=digest(
-                        {
-                            "session_id": session_id,
-                            "compactionCount": after_count,
-                            "boundary_id": boundary_id,
-                        }
-                    ),
-                )
-                return data
+    except FileNotFoundError:
+        ph_boundary = boundary.get("prompt_history") if isinstance(boundary, dict) else None
+        if isinstance(ph_boundary, dict):
+            try:
+                ph = prompt_history_snapshot(ns, cwd, session_id, 4096, boundary=ph_boundary)
+                for row in ph["raw_records"]:
+                    if row.get("session_id") == session_id and row.get("prompt") == "/compact":
+                        input_seen = True
+                        data["acknowledged"] = True
+                        break
+            except (OSError, ValueError, KeyError, Unavailable):
+                pass
     except (OSError, ValueError, KeyError, Unavailable):
-        pass
+        return data
+    before_count = attempt.get("before_compaction_count")
+    if input_seen and type(before_count) is int:
+        signals = read_signals(ns, cwd, session_id)
+        after_count = signals.get("compactionCount") if isinstance(signals, dict) else None
+        if type(after_count) is int and after_count > before_count:
+            data.update(
+                terminal="completed",
+                source="native-signals-compaction-count",
+                checkpoint_fingerprint=digest(
+                    {
+                        "session_id": session_id,
+                        "compactionCount": after_count,
+                        "boundary_id": boundary_id,
+                    }
+                ),
+            )
+            return data
     return data
 
 

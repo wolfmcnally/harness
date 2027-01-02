@@ -544,12 +544,17 @@ def _update(request, h, budget, result):
                         row["runtime_qualification"] = qual_state
                         row["runtime_qualification_reason"] = qual_reason
                         if before_prov and before_prov.get("verified"):
+                            spec = _core.PROVIDER_EXECUTABLE_SPECS.get(vendor, {})
                             continuity = (
-                                "scheme",
-                                "identifier",
-                                "team_id",
-                                "authorities",
-                                "hardened_runtime",
+                                ("scheme", "team_id", "authorities", "hardened_runtime")
+                                if "identifier_re" in spec
+                                else (
+                                    "scheme",
+                                    "identifier",
+                                    "team_id",
+                                    "authorities",
+                                    "hardened_runtime",
+                                )
                             )
                             if not after_prov.get("verified") or any(
                                 before_prov["provenance"][k] != after_prov["provenance"][k]
@@ -1288,7 +1293,7 @@ def _release_rows(request, h, budget, result):
                     if vendor == "claude"
                     else r"codex-cli (\d+\.\d+\.\d+)"
                     if vendor == "codex"
-                    else r"grok (\d+\.\d+\.\d+)(?: \([0-9a-f]+\))?(?: \[[^\]]+\])?"
+                    else r"grok (\d+\.\d+\.\d+)(?: \([0-9a-f]+(?:, public \d+\.\d+\.\d+)?\))?(?: \[[^\]]+\])?"
                     if vendor == "grok"
                     else r"(\d+\.\d+\.\d+)"
                 )
