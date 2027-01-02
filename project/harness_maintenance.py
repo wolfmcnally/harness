@@ -1224,6 +1224,40 @@ def _quiescence(request, h, budget, result):
         result["reason"] = "scoped-native-activity-observed"
 
 
+def _grok_installed_channel(raw_version):
+    if not isinstance(raw_version, str):
+        return None
+    match = re.search(r"\[([a-z0-9_-]+)\]\s*$", raw_version.strip())
+    return match.group(1) if match else None
+
+
+def _fetch_grok_cli_release(h, executable, budget):
+    """Query native `grok update --check --json` for non-stable channels (e.g. unified)."""
+    if not executable:
+        return {"release": None, "reason": "executable-not-found", "cleanup": "not_needed"}
+    try:
+        raw = _core._run(h, "grok", ["update", "--check", "--json"], budget, executable=executable)
+        if len(raw) > _core.MAX_LINE:
+            return {"release": None, "reason": "release-response-limit", "cleanup": "ok"}
+        doc = json.loads(raw.decode("utf-8"))
+        if not isinstance(doc, dict) or doc.get("error"):
+            return {"release": None, "reason": "release-invalid-document", "cleanup": "ok"}
+        latest = doc.get("latestVersion")
+        if not isinstance(latest, str) or not re.fullmatch(r"\d+\.\d+\.\d+", latest.strip()):
+            return {"release": None, "reason": "release-identity", "cleanup": "ok"}
+        ver = latest.strip()
+        return {
+            "release": {"tag": ver, "version": ver, "published_at": None},
+            "reason": None,
+            "cleanup": "ok",
+        }
+    except TimeoutError:
+        return {"release": None, "reason": "deadline-exceeded", "cleanup": "unknown"}
+    except (OSError, ValueError, UnicodeError, _core.Unavailable) as exc:
+        reason = str(exc) if isinstance(exc, _core.Unavailable) else "release-invalid-document"
+        return {"release": None, "reason": reason, "cleanup": "ok"}
+
+
 def _release_rows(request, h, budget, result):
     vendors = [request["target"]["vendor"]] if request.get("target") else ["claude", "codex"]
     components = request.get("components", ["cli", "daemon", "desktop"])
@@ -1282,7 +1316,20 @@ def _release_rows(request, h, budget, result):
                     # explicit rather than guessing a channel or updater.
                     row["reason"] = "release-source-unqualified"
                     continue
-                fetched = _fetch_release(vendor, child)
+                grok_channel = (
+                    _grok_installed_channel(row["installed"].get("version"))
+                    if vendor == "grok" and isinstance(row["installed"], dict)
+                    else None
+                )
+                if vendor == "grok" and grok_channel and grok_channel != "stable":
+                    row["distribution"] = "vendor-cli-update-check"
+                    row["channel"] = grok_channel
+                    row["source"] = "grok update --check --json"
+                    fetched = _fetch_grok_cli_release(h, row["installed"].get("executable"), child)
+                else:
+                    if vendor == "grok" and grok_channel == "stable":
+                        row["channel"] = "stable"
+                    fetched = _fetch_release(vendor, child)
                 result["cleanup"] = _core._cleanup_worst(result["cleanup"], fetched["cleanup"])
                 row.update({k: v for k, v in fetched.items() if k != "cleanup"})
                 if row["release"] is not None:

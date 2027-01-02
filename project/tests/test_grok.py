@@ -1120,6 +1120,42 @@ class GrokTests(unittest.TestCase):
             _, safe_foreign = fake_acp.process_tree()
         self.assertFalse(safe_foreign)
 
+        # 9. release_check detects non-stable Grok channels (e.g. [unified]) and uses
+        #    read-only `grok update --check --json` instead of the 1.0.x stable feed.
+        unified_bin = self.tmp / "fake-grok-unified"
+        unified_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "if sys.argv[1:] == ['--version']:\n"
+            "    print('grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]')\n"
+            "elif sys.argv[1:] == ['update', '--check', '--json']:\n"
+            "    print(json.dumps({'currentVersion': '2.0.31', 'installedVersion': '2.0.31', "
+            "'latestVersion': '2.0.32', 'updateAvailable': True}))\n"
+            "else:\n"
+            "    sys.exit(2)\n"
+        )
+        unified_bin.chmod(0o700)
+        with (
+            patch.dict(os.environ, {"HARNESS_GROK_BIN": str(unified_bin)}),
+            patch.object(api.maintenance, "_fetch_release") as stable_fetch,
+        ):
+            rel_u = self.call(
+                {
+                    "protocol": "harness.v1",
+                    "operation": "release_check",
+                    "target": {"vendor": "grok"},
+                    "components": ["cli"],
+                }
+            )
+        stable_fetch.assert_not_called()
+        self.assertEqual(rel_u["status"], "ok", rel_u)
+        urow = rel_u["data"]["components"][0]
+        self.assertEqual(urow["channel"], "unified")
+        self.assertEqual(urow["distribution"], "vendor-cli-update-check")
+        self.assertEqual(urow["source"], "grok update --check --json")
+        self.assertEqual(urow["release"]["version"], "2.0.32")
+        self.assertEqual(urow["comparison"], "older")
+
 
 if __name__ == "__main__":
     unittest.main()
