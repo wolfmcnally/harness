@@ -923,6 +923,9 @@ def _handle_trace_or_reconcile(api, ns, session_id, record, op, request, result)
         "source": "retained-owned-ACP-connection",
         "native_input_confirmed": False,
     }
+    uncorrelated = record.get("observations", {}).get("uncorrelated_response")
+    if uncorrelated is not None:
+        result["data"]["uncorrelated_response"] = uncorrelated
     try:
         native = native_updates(ns, record["cwd"], session_id, request.get("limit", 100))
         result["data"].update(
@@ -971,7 +974,11 @@ def _ensure_live_frontend(ns, session_id, record, request, result, budget):
         activity_result(record, None, result)
         return record, None
     if op not in {"deliver", "settings_update", "compact", "rename"}:
-        if op == "stop" and record["frontend"] == "closed":
+        if (
+            op == "stop"
+            and record["frontend"] in {"closed", "failed"}
+            and record["cleanup"] == "completed"
+        ):
             return record, None
         result["data"] = {"activity": {"state": "unknown", "source": "frontend-unavailable"}}
         raise Unavailable("grok-frontend-unavailable")

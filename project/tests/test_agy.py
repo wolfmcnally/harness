@@ -3101,7 +3101,7 @@ class AgyTests(unittest.TestCase):
                 {
                     "protocolVersion": 1,
                     "clientCapabilities": {},
-                    "clientInfo": {"name": "harness", "version": "0.3.2"},
+                    "clientInfo": {"name": "harness", "version": "0.3.3"},
                 },
                 "initialize must identify harness honestly with empty clientCapabilities",
             )

@@ -960,7 +960,11 @@ def _ensure_live_frontend(ns, session_id, record, request, result, budget):
         activity_result(record, None, result)
         return record, None
     if op not in {"deliver", "settings_update", "compact"}:
-        if op == "stop" and record["frontend"] == "closed":
+        if (
+            op == "stop"
+            and record["frontend"] in {"closed", "failed"}
+            and record["cleanup"] == "completed"
+        ):
             return record, None
         result["data"] = {"activity": {"state": "unknown", "source": "frontend-unavailable"}}
         raise Unavailable("agy-frontend-unavailable")

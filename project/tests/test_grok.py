@@ -306,6 +306,10 @@ for line in sys.stdin:
                 },
             },
         })
+        if prompt_text == "__emit_skills_reload__":
+            send({"jsonrpc": "2.0", "id": "skills-reload", "result": {"result": {"reloaded": 1}}})
+        elif prompt_text == "__emit_uncorrelated__":
+            send({"jsonrpc": "2.0", "id": "bogus-99", "result": {"unexpected": True}})
         send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
     elif method == "session/cancel":
         pass
@@ -422,6 +426,22 @@ class GrokTests(unittest.TestCase):
             rec = self.request(sid, "reconcile", prompt="second prompt", correlation="del-1")
             self.assertEqual(rec["dispatch"], "confirmed", rec)
             self.assertEqual(rec["evidence"][0]["payload_transform"], "grok-user-request-v1")
+
+            # 3b. Unsolicited "skills-reload" watcher response does not abort an active turn.
+            reload_del = self.request(
+                sid, "deliver", prompt="__emit_skills_reload__", correlation="del-skills-reload"
+            )
+            self.assertEqual(reload_del["status"], "ok", reload_del)
+            self.wait_idle(sid)
+            trace_ok = self.request(sid, "trace")
+            self.assertIsNone(trace_ok["data"]["failure_reason"])
+            self.assertTrue(
+                any(
+                    ev.get("message", {}).get("id") == "skills-reload"
+                    for ev in trace_ok["data"]["events"]
+                ),
+                trace_ok["data"]["events"],
+            )
 
             # 4. Native rename (_x.ai/session/rename) and no-op rename.
             renamed = self.request(sid, "rename", name="grok-beta")
@@ -661,6 +681,43 @@ class GrokTests(unittest.TestCase):
                 grok.attach_session(sid, api.Budget(5))
             chdir.assert_called_once_with(str(self.cwd))
             self.assertEqual(execvpe.call_args.args[1][1:], ["--resume", sid])
+
+            # 11. Genuinely uncorrelated response records diagnostic metadata in trace,
+            #     and stop succeeds idempotently once the failed frontend finishes cleanup.
+            with patch.object(
+                core,
+                "verify_executable_provenance",
+                return_value={
+                    "path": str(self.binary.resolve()),
+                    "sha256": grok.file_sha256(self.binary),
+                    "provenance": {"scheme": "mock"},
+                },
+            ):
+                self.request(
+                    sid, "deliver", prompt="__emit_uncorrelated__", correlation="del-uncorr"
+                )
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                rec_failed = grok.load(self.ns, sid)
+                if rec_failed["frontend"] == "failed" and rec_failed["cleanup"] == "completed":
+                    break
+                time.sleep(0.03)
+            rec_failed = grok.load(self.ns, sid)
+            self.assertEqual(rec_failed["frontend"], "failed")
+            self.assertEqual(rec_failed["cleanup"], "completed")
+            trace_fail = self.request(sid, "trace")
+            self.assertEqual(
+                trace_fail["data"]["failure_reason"], "grok-uncorrelated-native-response"
+            )
+            uncorr = trace_fail["data"].get("uncorrelated_response")
+            self.assertIsInstance(uncorr, dict)
+            self.assertEqual(uncorr["received_id"], "bogus-99")
+            self.assertTrue(uncorr["has_result"])
+            self.assertFalse(uncorr["has_error"])
+            self.assertTrue(uncorr["pending_ids"])
+            stopped_failed = self.request(sid, "stop")
+            self.assertEqual(stopped_failed["status"], "ok", stopped_failed)
+            self.assertEqual(stopped_failed["cleanup"], "not_needed")
         finally:
             self.request(sid, "stop")
 
@@ -783,7 +840,8 @@ class GrokTests(unittest.TestCase):
             upd_daemon["data"]["update"]["rows"][0]["reason"], "grok-daemon-update-unsupported"
         )
 
-        # 5. Permission posture reports effective mode and rule counts from Grok & Claude configs.
+        # 5. Permission posture gives Grok configs precedence over Claude settings,
+        #    while still falling back to Claude when Grok configs omit permission_mode.
         (self.home / "config.toml").write_text(
             '[ui]\npermission_mode = "default"\n\n'
             '[permission]\nallow = ["Bash", "Read"]\nask = ["Bash(sudo*)"]\n'
@@ -797,13 +855,41 @@ class GrokTests(unittest.TestCase):
         (claude_dir / "settings.json").chmod(0o600)
         ns = grok.Namespace(self.home)
         posture = grok.read_permission_posture(ns, str(self.cwd))
-        self.assertEqual(posture["permission_mode"], "auto")
+        self.assertEqual(posture["permission_mode"], "default")
+        self.assertEqual(posture["permission_mode_source"], str(self.home / "config.toml"))
+        self.assertEqual(
+            posture["precedence_order"],
+            [
+                "grok-project-config",
+                "grok-user-config",
+                "claude-project-local-settings",
+                "claude-project-settings",
+                "claude-user-settings",
+            ],
+        )
         self.assertEqual(posture["allow_rule_count"], 3)
         self.assertEqual(posture["ask_rule_count"], 1)
         self.assertEqual(posture["deny_rule_count"], 0)
         self.assertEqual(
             [row["kind"] for row in posture["rule_sources"]],
             ["grok-user-config", "claude-user-settings"],
+        )
+        # Project Grok config overrides user Grok config.
+        (self.cwd / ".grok").mkdir(exist_ok=True)
+        (self.cwd / ".grok" / "config.toml").write_text('[ui]\npermission_mode = "acceptEdits"\n')
+        (self.cwd / ".grok" / "config.toml").chmod(0o600)
+        posture_proj = grok.read_permission_posture(ns, str(self.cwd))
+        self.assertEqual(posture_proj["permission_mode"], "acceptEdits")
+        self.assertEqual(
+            posture_proj["permission_mode_source"], str(self.cwd / ".grok" / "config.toml")
+        )
+        # Without Grok permission_mode, Claude defaultMode acts as fallback.
+        (self.cwd / ".grok" / "config.toml").unlink()
+        (self.home / "config.toml").write_text('[permission]\nallow = ["Bash"]\n')
+        posture_fallback = grok.read_permission_posture(ns, str(self.cwd))
+        self.assertEqual(posture_fallback["permission_mode"], "auto")
+        self.assertEqual(
+            posture_fallback["permission_mode_source"], str(claude_dir / "settings.json")
         )
 
         # 6. Misleading vendor option label on allow_once normalizes to "Allow once",

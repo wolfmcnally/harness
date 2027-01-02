@@ -1031,6 +1031,15 @@ def _read_claude_json_permissions(path, kind):
     }
 
 
+_PERMISSION_MODE_PRECEDENCE = (
+    "grok-project-config",
+    "grok-user-config",
+    "claude-project-local-settings",
+    "claude-project-settings",
+    "claude-user-settings",
+)
+
+
 def read_permission_posture(ns, cwd):
     """Read-only inspection of Grok Build permission mode and loaded rule sources."""
     sources = []
@@ -1063,8 +1072,6 @@ def read_permission_posture(ns, cwd):
         claude_dir_env = os.environ.get("CLAUDE_CONFIG_DIR")
         if claude_dir_env:
             claude_dir = Path(claude_dir_env).expanduser()
-        elif ns.home.name == ".grok":
-            claude_dir = ns.home.parent / ".claude"
         else:
             claude_dir = ns.home.parent / ".claude"
         user_claude = _read_claude_json_permissions(
@@ -1081,16 +1088,20 @@ def read_permission_posture(ns, cwd):
                 if entry is not None:
                     sources.append(entry)
 
+    by_kind = {row["kind"]: row for row in sources}
     effective_mode = "default"
     mode_source = "built-in-default"
-    for row in sources:
-        if row["permission_mode"] is not None:
+    for kind in _PERMISSION_MODE_PRECEDENCE:
+        row = by_kind.get(kind)
+        if row is not None and row["permission_mode"] is not None:
             effective_mode = row["permission_mode"]
             mode_source = row["path"]
+            break
 
     return {
         "permission_mode": effective_mode,
         "permission_mode_source": mode_source,
+        "precedence_order": list(_PERMISSION_MODE_PRECEDENCE),
         "rule_sources": sources,
         "allow_rule_count": sum(row["allow_count"] for row in sources),
         "ask_rule_count": sum(row["ask_count"] for row in sources),

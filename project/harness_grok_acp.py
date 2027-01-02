@@ -594,48 +594,67 @@ class GrokACP:
                     if ("result" in value) == ("error" in value):
                         raise Unavailable("grok-invalid-native-response")
                     key = value.get("id")
-                    if type(key) is not int or key not in self.pending:
-                        raise Unavailable("grok-uncorrelated-native-response")
-                    row = self.pending[key]
-                    if row["state"] != "possible":
-                        raise Unavailable("grok-duplicate-native-response")
-                    row.update(
-                        state="error" if "error" in value else "completed",
-                        result=value.get("result"),
-                        native_error=value.get("error"),
-                    )
-                    if row["state"] == "completed" and row["method"] in {
-                        "session/new",
-                        "session/resume",
-                        "session/set_config_option",
-                    }:
-                        res = value.get("result") if isinstance(value.get("result"), dict) else {}
-                        if row["method"] in {"session/new", "session/resume"}:
-                            native_id = res.get("sessionId", self.session_id)
-                            try:
-                                valid = (
-                                    isinstance(native_id, str)
-                                    and str(uuid.UUID(native_id)) == native_id
-                                )
-                            except ValueError:
-                                valid = False
-                            if (
-                                not valid
-                                or (self.session_id and native_id != self.session_id)
-                                or (
-                                    row["method"] == "session/new"
-                                    and self._pre_new_session_id is not None
-                                    and native_id != self._pre_new_session_id
-                                )
-                            ):
-                                raise Unavailable("grok-native-identity-mismatch")
-                            self.session_id = native_id
-                            self._pre_new_session_id = None
-                        opts = res.get("configOptions")
-                        if opts is None and row["method"] in {"session/new", "session/resume"}:
-                            opts = _synthesized_options_from_models(res.get("models"))
-                        if opts is not None:
-                            self.observe_options(opts)
+                    if type(key) is str and key == "skills-reload":
+                        # Grok Build's internal skill file watcher emits an unsolicited
+                        # JSON-RPC response with string id "skills-reload". Record it as
+                        # an observed event rather than aborting the active turn.
+                        pass
+                    else:
+                        if type(key) is not int or key not in self.pending:
+                            self.observations["uncorrelated_response"] = {
+                                "received_id": key,
+                                "pending_ids": sorted(self.pending),
+                                "has_result": "result" in value,
+                                "has_error": "error" in value,
+                                "observed_at": now(),
+                            }
+                            self.event(value, truncated)
+                            raise Unavailable("grok-uncorrelated-native-response")
+                        row = self.pending[key]
+                        if row["state"] != "possible":
+                            raise Unavailable("grok-duplicate-native-response")
+                        row.update(
+                            state="error" if "error" in value else "completed",
+                            result=value.get("result"),
+                            native_error=value.get("error"),
+                        )
+                        if row["state"] == "completed" and row["method"] in {
+                            "session/new",
+                            "session/resume",
+                            "session/set_config_option",
+                        }:
+                            res = (
+                                value.get("result") if isinstance(value.get("result"), dict) else {}
+                            )
+                            if row["method"] in {"session/new", "session/resume"}:
+                                native_id = res.get("sessionId", self.session_id)
+                                try:
+                                    valid = (
+                                        isinstance(native_id, str)
+                                        and str(uuid.UUID(native_id)) == native_id
+                                    )
+                                except ValueError:
+                                    valid = False
+                                if (
+                                    not valid
+                                    or (self.session_id and native_id != self.session_id)
+                                    or (
+                                        row["method"] == "session/new"
+                                        and self._pre_new_session_id is not None
+                                        and native_id != self._pre_new_session_id
+                                    )
+                                ):
+                                    raise Unavailable("grok-native-identity-mismatch")
+                                self.session_id = native_id
+                                self._pre_new_session_id = None
+                            opts = res.get("configOptions")
+                            if opts is None and row["method"] in {
+                                "session/new",
+                                "session/resume",
+                            }:
+                                opts = _synthesized_options_from_models(res.get("models"))
+                            if opts is not None:
+                                self.observe_options(opts)
                 self.event(value, truncated)
             if len(self.buffer) == MAX_NATIVE_FRAME:
                 self._fail_receive("grok-message-limit")
@@ -670,7 +689,7 @@ class GrokACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.3.2"},
+                "clientInfo": {"name": "harness", "version": "0.3.3"},
             },
             15,
         )

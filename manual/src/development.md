@@ -2,16 +2,16 @@
 
 ## Prerequisites and release channel
 
-Harness `0.3.2` runs from a pinned Git source checkout of [https://github.com/wolfmcnally/harness](https://github.com/wolfmcnally/harness) (check out the `v0.3.2` release tag) on macOS (primary qualified host for `update` and `F_GETPATH` path checks). There is no PyPI package or binary release channel yet; `project/pyproject.toml` declares `0.3.2` with `Private :: Do Not Upload` and `package = false`. Python 3.11 or later is required (default pinned to `3.14.6`), along with `uv` (`>= 0.9.26`), optional `zstd` for compressed native histories, and unmodified installed vendor CLIs (`claude`, `codex`, `agy`, and/or `grok`) already configured and signed in natively. Source support, native qualification, and installed deployment remain separate facts.
+Harness `0.3.3` runs from a pinned Git source checkout of [https://github.com/wolfmcnally/harness](https://github.com/wolfmcnally/harness) (check out the `v0.3.3` release tag) on macOS (primary qualified host for `update` and `F_GETPATH` path checks). There is no PyPI package or binary release channel yet; `project/pyproject.toml` declares `0.3.3` with `Private :: Do Not Upload` and `package = false`. Python 3.11 or later is required (default pinned to `3.14.6`), along with `uv` (`>= 0.9.26`), optional `zstd` for compressed native histories, and unmodified installed vendor CLIs (`claude`, `codex`, `agy`, and/or `grok`) already configured and signed in natively. Source support, native qualification, and installed deployment remain separate facts.
 
 Callers may either invoke the standalone `project/harness` CLI (including `harness rpc`) or import the closed public `harness_library` module (`execute`, `create_worker`, `act_on_session`, `resolve_scope`, `HarnessError`) from a pinned `<checkout>/project` artifact directory using `<checkout>/project/.venv/bin/python` invoked with `-I` (or `-E -s`) and qualified against `project/requirements.txt`.
 
 ## Quick start
 
-Clone the `v0.3.2` release and provision the locked isolated environment (`project/.venv`):
+Clone the `v0.3.3` release and provision the locked isolated environment (`project/.venv`):
 
 ```sh
-git clone --branch v0.3.2 https://github.com/wolfmcnally/harness.git
+git clone --branch v0.3.3 https://github.com/wolfmcnally/harness.git
 cd harness
 ```
 
