@@ -428,8 +428,10 @@ class GrokTests(unittest.TestCase):
             self.assertEqual(renamed["status"], "ok", renamed)
             self.assertEqual(renamed["data"]["rename"]["observed_name"], "grok-beta")
             self.assertFalse(renamed["data"]["rename"]["no_op"])
+            self.assertTrue(renamed["data"]["rename"]["association_preserved"])
             noop_rename = self.request(sid, "rename", name="grok-beta")
             self.assertTrue(noop_rename["data"]["rename"]["no_op"])
+            self.assertTrue(noop_rename["data"]["rename"]["association_preserved"])
 
             # 5. settings_read (with inference_model/inference_effort) + settings_update.
             sread = self.request(sid, "settings_read")
@@ -623,6 +625,10 @@ class GrokTests(unittest.TestCase):
                     sent_req["context"]["presentation"]["mapping"], "fenric.grok-permission.v1"
                 )
                 self.assertEqual(sent_req["context"]["choices"], ["allow-once", "reject-once"])
+                self.assertEqual(
+                    sent_req["context"]["expires_at_ms"] - sent_req["context"]["issued_at_ms"],
+                    1_800_000,
+                )
                 self.assertIn("Grok Build", sent_req["context"]["presentation"]["spec"]["message"])
                 self.assertIn(
                     "Tool metadata:", sent_req["context"]["presentation"]["spec"]["message"]

@@ -657,7 +657,7 @@ class ACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.3.0"},
+                "clientInfo": {"name": "harness", "version": "0.3.1"},
             },
             15,
         )
@@ -1140,7 +1140,7 @@ def _load_fenric_config(vendor="agy"):
         or not cfg["principal_policy"].strip()
     ):
         return None, "fenric-config-invalid"
-    lifetime = cfg.get("lifetime_ms", 540_000)
+    lifetime = cfg.get("lifetime_ms", 1_800_000)
     allow_local = cfg.get("allow_local_surface", False)
     if (
         type(lifetime) is not int

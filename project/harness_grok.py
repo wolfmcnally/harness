@@ -1396,12 +1396,17 @@ def _frontend_dispatch_command(ns, sid, child, record, connection, fenric=None):
             target_name = command["name"]
             if not isinstance(target_name, str) or not 0 < len(target_name) <= 200:
                 raise Unavailable("grok-invalid-name")
+            same_identity = child.session_id == record["session_id"]
             if record.get("name") == target_name:
                 response["rename"] = {
                     "requested": target_name,
+                    "requested_name": target_name,
                     "observed_name": target_name,
                     "observed_match": True,
                     "no_op": True,
+                    "attempted": False,
+                    "acknowledged": False,
+                    "association_preserved": same_identity,
                     "source": "native-ACP-rename",
                 }
                 response["dispatch"] = "not_started"
@@ -1413,9 +1418,13 @@ def _frontend_dispatch_command(ns, sid, child, record, connection, fenric=None):
                 save(ns, record)
                 response["rename"] = {
                     "requested": target_name,
+                    "requested_name": target_name,
                     "observed_name": target_name,
                     "observed_match": True,
                     "no_op": False,
+                    "attempted": True,
+                    "acknowledged": True,
+                    "association_preserved": child.session_id == record["session_id"],
                     "source": "native-ACP-rename",
                 }
         elif op == "resolve_permission":

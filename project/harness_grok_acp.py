@@ -670,7 +670,7 @@ class GrokACP:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "harness", "version": "0.3.0"},
+                "clientInfo": {"name": "harness", "version": "0.3.1"},
             },
             15,
         )
